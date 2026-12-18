@@ -15,7 +15,7 @@ const leaks={name:'线稿查漏',mount(root){
   <label class="row">开口尺度 <b id="scale"></b></label>
   <input type="range" min="2" max="60" step="2" value="18" id="gap" aria-label="开口尺度">
   <label class="row">灰度阈值 <b id="level"></b></label>
-  <input type="range" min="1" max="255" value="180" id="threshold" aria-label="灰度阈值">
+  <input type="range" min="1" max="255" value="210" id="threshold" aria-label="灰度阈值">
   <small>调高阈值可识别浅线。切换方法或调整参数会清空封口选择。</small>
   <button id="all">全部封口</button><button id="clear">撤销全部</button>
   <hr><h2>导出 PNG</h2>
@@ -28,6 +28,8 @@ const leaks={name:'线稿查漏',mount(root){
   const ctx=view.getContext('2d')
   let w,h,sites=[],factor,request=0
   const modes={
+    outline:['多尺度 · 外轮廓查漏','只找从画布边缘漏进大块内部区域的开口。要看内部缺口，请选大区域查漏。'],
+    impact:['多尺度 · 大区域查漏','优先保留隔开大片空白的开口。细小区域请切换加粗回填。'],
     original:['连通性 · 加粗回填','通用查漏，适合有多个开口的区域。'],
     close:['形态学 · 闭运算','方形核填平小缺口，也可能填掉细小留白。'],
     pair:['骨架 · 端点直连','直线连接方向相对的笔尖，可找孤立断线。'],

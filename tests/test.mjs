@@ -23,7 +23,7 @@ const {groupCuts}=await import('../src/detect.js')
 Object.assign(globalThis,{detect,groupCuts})
 const {analyze}=await import('../src/algorithms.js')
 ink.fill(0,2047,2054)
-for(const mode of ['original','pair','curve','extend','close','ball','water','persist','graph','mask']){
+for(const mode of ['outline','impact','original','pair','curve','extend','close','ball','water','persist','graph','mask']){
   const sites=analyze(ink,100,100,10,mode,[5050,1010])
   const patched=ink.slice()
   for(const s of sites)for(const i of s.pixels)patched[i]=1
@@ -37,3 +37,20 @@ for(const mode of ['original','pair','curve','extend','close','ball','water','pe
   assert.equal(analyze(patched,100,100,10,mode,[5050,1010]).length,0,mode)
   console.log(mode,'OK')
 }
+
+// Nested contours: only the outer break admits a fill from the canvas edge.
+const nested=new Uint8Array(10000)
+for(const edge of [10,30]){
+  const end=99-edge
+  for(let i=edge;i<=end;i++){
+    nested[i*100+edge]=nested[i*100+end]=nested[end*100+i]=1
+    if(Math.abs(i-50)>1)nested[edge*100+i]=1
+  }
+}
+const outer=analyze(nested,100,100,10,'outline')
+assert.equal(outer.length,1)
+assert.ok(outer[0].y<15)
+assert.equal(analyze(nested,100,100,10,'impact').length,2)
+for(const p of outer[0].pixels)nested[p]=1
+assert.equal(analyze(nested,100,100,10,'outline').length,0)
+assert.equal(analyze(nested,100,100,10,'impact').length,1)

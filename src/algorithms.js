@@ -18,6 +18,75 @@ function analyze(ink,w,h,gap,mode,points=[]){
         if(labels[j]&&labels[i]!==labels[j])cut[i]=1
     }
   }
+  // Close all candidate seams temporarily. Reopen the widest ones first
+  // when a side is only a sliver, preserving parallel leaks between large basins.
+  function significantCuts(){
+    const seams=[],blocked=ink.slice()
+    for(let scale=Math.min(4,gap);;scale=Math.min(gap,scale*2)){
+      for(const site of detect(blocked,w,h,scale,8)){
+        seams.push(site)
+        for(const p of site.pixels)blocked[p]=1
+      }
+      if(scale===gap)break
+    }
+    const area=new Int32Array(n+1)
+    let id=0
+    function fill(j){
+      if(!blocked[j]&&!labels[j]){
+        labels[j]=id
+        q[tail++]=j
+      }
+    }
+    for(let i=0;i<n;i++)if(!blocked[i]&&!labels[i]){
+      id++;tail=0;fill(i)
+      for(let k=0;k<tail;k++)each(q[k],fill)
+      area[id]=tail
+    }
+    const parent=new Int32Array(id+1)
+    function root(a){
+      while(parent[a]){a=parent[a]}
+      return a
+    }
+    function sides(site){
+      const ids=new Set()
+      function add(j){if(labels[j])ids.add(root(labels[j]))}
+      for(const p of site.pixels)each(p,add)
+      return Array.from(ids).sort((a,b)=>area[b]-area[a])
+    }
+    const minArea=Math.max(36,Math.ceil(n*.005))
+    const kept=[]
+    for(const site of seams.sort((a,b)=>b.size-a.size)){
+      const ids=sides(site)
+      const edge=site.pixels.some(i=>!x(i)||!y(i)||x(i)===w-1||y(i)===h-1)
+      if(!edge&&ids.length>1&&area[ids[1]]>=Math.max(minArea,10*site.size**2)){
+        kept.push(site)
+        continue
+      }
+      if(!ids.length)continue
+      const first=ids[0]
+      for(const other of ids.slice(1)){
+        parent[other]=first
+        area[first]+=area[other]
+      }
+      for(const p of site.pixels)labels[p]=first
+      area[first]+=site.pixels.length
+    }
+    const result=kept.filter(s=>sides(s).length>1)
+    if(mode==='outline'){
+      const exterior=new Set()
+      function markBorder(i){
+        if(labels[i])exterior.add(root(labels[i]))
+      }
+      for(let a=0;a<w;a++){markBorder(a);markBorder(n-w+a)}
+      for(let b=0;b<n;b+=w){markBorder(b);markBorder(b+w-1)}
+      return result.filter(site=>{
+        const adjacent=sides(site)
+        return adjacent.some(id=>exterior.has(id))&&adjacent.some(id=>!exterior.has(id))
+      })
+    }
+    return result
+  }
+  if(mode==='impact'||mode==='outline')return significantCuts()
   // Two-pass chamfer distance, axial cost 3 and diagonal cost 4.
   function distance(mask){
     const d=new Uint16Array(n)
