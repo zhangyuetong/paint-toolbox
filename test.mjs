@@ -1,0 +1,21 @@
+import {detect} from './detect.js'
+import assert from 'node:assert/strict'
+const ink=new Uint8Array(10000)
+const scan=()=>detect(ink,100,100,10)
+assert.equal(scan().length,0)
+for(let i=20;i<=80;i++){
+  ink[i*100+20]=ink[i*100+80]=ink[2000+i]=ink[8000+i]=1
+}
+assert.equal(scan().length,0)
+for(const base of [2000,8000]){
+  ink.fill(0,base+47,base+54)
+  assert.equal(scan().length,base===2000?1:2)
+}
+assert.equal(detect(ink,100,100,4).length,0)
+for(const site of scan()){
+  assert.equal(site.pixels.length,7)
+  for(const p of site.pixels)ink[p]=1
+}
+assert.equal(scan().length,0)
+console.log('OK')
+
