@@ -17,7 +17,7 @@ function send(method,params={}){
   })
 }
 async function run(){
-  const {targetId}=await send('Target.createTarget',{url:require('url').pathToFileURL('index.html').href})
+  const {targetId}=await send('Target.createTarget',{url:require('url').pathToFileURL(require('node:path').resolve(__dirname,'../index.html')).href})
   sessionId=(await send('Target.attachToTarget',{targetId,flatten:true})).sessionId
   await new Promise(resolve=>setTimeout(resolve,800))
   const res=await send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
@@ -35,6 +35,6 @@ async function run(){
     return results
   })()`})
   console.log(JSON.stringify(res))
-  chrome.kill()
+  if(res.exceptionDetails||res.result?.value?.length!==10)throw Error('Browser check failed')
 }
-run()
+run().finally(()=>chrome.kill())

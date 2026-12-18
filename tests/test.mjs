@@ -1,4 +1,4 @@
-import {detect} from './detect.js'
+import {detect} from '../src/detect.js'
 import assert from 'node:assert/strict'
 const ink=new Uint8Array(10000)
 const scan=()=>detect(ink,100,100,10)
@@ -19,9 +19,9 @@ for(const site of scan()){
 assert.equal(scan().length,0)
 console.log('OK')
 
-const {groupCuts}=await import('./detect.js')
+const {groupCuts}=await import('../src/detect.js')
 Object.assign(globalThis,{detect,groupCuts})
-const {analyze}=await import('./algorithms.js')
+const {analyze}=await import('../src/algorithms.js')
 ink.fill(0,2047,2054)
 for(const mode of ['original','pair','curve','extend','close','ball','water','persist','graph','mask']){
   const sites=analyze(ink,100,100,10,mode,[5050,1010])
