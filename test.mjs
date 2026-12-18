@@ -19,3 +19,21 @@ for(const site of scan()){
 assert.equal(scan().length,0)
 console.log('OK')
 
+const {groupCuts}=await import('./detect.js')
+Object.assign(globalThis,{detect,groupCuts})
+const {analyze}=await import('./algorithms.js')
+ink.fill(0,2047,2054)
+for(const mode of ['original','pair','curve','extend','close','ball','water','persist','graph','mask']){
+  const sites=analyze(ink,100,100,10,mode,[5050,1010])
+  const patched=ink.slice()
+  for(const s of sites)for(const i of s.pixels)patched[i]=1
+  assert.equal(sites.length,1,mode)
+  const reached=new Set([5050])
+  for(const i of reached){
+    for(const j of [i-100,i+100,i-1,i+1])
+      if(patched[j]===0&&Math.abs(i%100-j%100)<=1)reached.add(j)
+  }
+  assert.ok(!reached.has(1010),mode)
+  assert.equal(analyze(patched,100,100,10,mode,[5050,1010]).length,0,mode)
+  console.log(mode,'OK')
+}

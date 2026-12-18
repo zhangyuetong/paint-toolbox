@@ -56,6 +56,11 @@ function detect(ink,w,h,gap,minArea=36){
     current=queue[k]
     neighbors(current,grow)
   }
+  return groupCuts(cut,w,h,queue)
+}
+function groupCuts(cut,w,h,queue){
+  let tail=0
+  const n=w*h
   // Group adjacent interface pixels into individually selectable repairs.
   const result=[]
   function collect(j){
@@ -80,4 +85,4 @@ function detect(ink,w,h,gap,minArea=36){
   }
   return result
 }
-if(typeof module!=='undefined')module.exports={detect}
+if(typeof module!=='undefined')module.exports={detect,groupCuts}

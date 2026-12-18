@@ -16,13 +16,13 @@ h1{margin:0;font-size:28px}h2{font-size:17px;margin:0}
 .stage{height:55vh;overflow:auto;display:grid;background:radial-gradient(#cbd2ce 1px,transparent 1px) 0 0/18px 18px,#e9edea;padding:20px}
 canvas{margin:auto;box-shadow:0 4px 15px #26352f15;background:white;cursor:crosshair}
 input[type=range]{width:100%;accent-color:#087562;margin:14px 0 22px}
-aside button{width:100%;margin-top:10px}hr{border:0;border-top:1px solid #eee;margin:20px 0}
+aside select{width:100%;margin-top:8px}aside button{width:100%;margin-top:10px}hr{border:0;border-top:1px solid #eee;margin:20px 0}
 b{color:#087562}em{font-style:normal;color:#da482e}
 @media(max-width:800px){section{grid-template-columns:1fr}.stage{height:43vh}header{flex-wrap:wrap}}
 </style>
 <header><strong>Paint Toolbox</strong><nav id="tools"></nav><small>仅在本机处理</small></header>
 <main></main>
-<script src="detect.js"></script><script src="leaks.js"></script>
+<script src="detect.js"></script><script src="algorithms.js"></script><script src="leaks.js"></script>
 <script>
 const plugins=[leaks]
 const host=document.querySelector('main')
