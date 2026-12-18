@@ -21,9 +21,11 @@ console.log('OK')
 
 const {groupCuts}=await import('../src/detect.js')
 Object.assign(globalThis,{detect,groupCuts})
+const {topology,squaredDistance}=await import('../src/topology.js')
+globalThis.topology=topology
 const {analyze}=await import('../src/algorithms.js')
 ink.fill(0,2047,2054)
-for(const mode of ['outline','impact','original','pair','curve','extend','close','ball','water','persist','graph','mask']){
+for(const mode of ['topology','outline','impact','original','pair','curve','extend','close','ball','water','persist','graph','mask']){
   const sites=analyze(ink,100,100,10,mode,[5050,1010])
   const patched=ink.slice()
   for(const s of sites)for(const i of s.pixels)patched[i]=1
@@ -54,3 +56,22 @@ assert.equal(analyze(nested,100,100,10,'impact').length,2)
 for(const p of outer[0].pixels)nested[p]=1
 assert.equal(analyze(nested,100,100,10,'outline').length,0)
 assert.equal(analyze(nested,100,100,10,'impact').length,1)
+const d=squaredDistance(Uint8Array.from({length:63},(_,i)=>+(i===9||i===48)),9,7)
+for(let p=0;p<63;p++){
+  assert.equal(d[p],Math.min(...[9,48].map(i=>
+    (p%9-i%9)**2+(Math.floor(p/9)-Math.floor(i/9))**2)))
+}
+assert.equal(topology(nested,100,100,10).length,0)
+assert.equal(topology(nested,100,100,10,25,false).length,1)
+for(const scale of [1,2]){
+  const w=100*scale
+  const parallel=Uint8Array.from({length:w*w},(_,p)=>{
+    const i=Math.floor(p%w/scale),j=Math.floor(p/w/scale)
+    return j===80&&i>=48&&i<=52?0:ink[j*100+i]
+  })
+  const sites=topology(parallel,w,w,10*scale)
+  assert.equal(sites.length,2)
+  for(const site of sites)for(const p of site.pixels)parallel[p]=1
+  assert.equal(detect(parallel,w,w,10*scale).length,0)
+}
+console.log('Distance, nested contours and parallel gaps OK')

@@ -11,6 +11,11 @@ const leaks={name:'线稿查漏',mount(root){
   <p>支持 PNG、JPG、WebP，可直接拖入。适合白底或透明底深色线稿。</p><hr>
   <label for="method">检测方法</label>
   <select id="method"></select><p id="hint"></p>
+  <div id="topologyOptions">
+    <label class="row">灵敏度 <b id="sensitivityValue"></b></label>
+    <input type="range" min="1" max="90" value="15" id="sensitivity" aria-label="灵敏度">
+    <label><input type="checkbox" id="outerOnly" checked> 仅检查外轮廓</label><hr>
+  </div>
   <button id="reset" hidden>重新选点</button>
   <label class="row">开口尺度 <b id="scale"></b></label>
   <input type="range" min="2" max="60" step="2" value="18" id="gap" aria-label="开口尺度">
@@ -28,6 +33,7 @@ const leaks={name:'线稿查漏',mount(root){
   const ctx=view.getContext('2d')
   let w,h,sites=[],factor,request=0
   const modes={
+    topology:['拓扑 · 瓶颈查漏','按通道与两侧空间的相对宽度筛选。漏检时提高灵敏度，误报多时降低。'],
     outline:['多尺度 · 外轮廓查漏','只找从画布边缘漏进大块内部区域的开口。要看内部缺口，请选大区域查漏。'],
     impact:['多尺度 · 大区域查漏','优先保留隔开大片空白的开口。细小区域请切换加粗回填。'],
     original:['连通性 · 加粗回填','通用查漏，适合有多个开口的区域。'],
@@ -42,15 +48,22 @@ const leaks={name:'线稿查漏',mount(root){
     mask:['交互 · 双标记蒙版','在两块要隔开的空白中各点一次，沿宽通道扩散分区。']
   }
   const method=$('#method')
-  for(const [key,[name]] of Object.entries(modes))method.add(new Option(name,key))
+  const common=['topology','original','close','pair','extend']
+  for(const [label,keys] of [['常用算法',common],['更多算法',Object.keys(modes).filter(k=>!common.includes(k))]]){
+    const group=document.createElement('optgroup')
+    group.label=label
+    for(const key of keys)group.append(new Option(modes[key][0],key))
+    method.append(group)
+  }
   let points=[],worker,message=''
   const guided=()=>['graph','mask'].includes(method.value)
-  const source=[detect,groupCuts,analyze].map(fn=>fn.toString()).join('\n')+
+  const source=[detect,groupCuts,squaredDistance,localSeam,topology,analyze].map(fn=>fn.toString()).join('\n')+
     '\nonmessage=e=>{try{postMessage(analyze(...e.data))}catch(err){postMessage(err.message)}}'
   const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
   function reset(){
     points=[]
     $('#hint').textContent=modes[method.value][1]
+    $('#topologyOptions').hidden=method.value!=='topology'
     $('#reset').hidden=!guided()
     scan()
   }
@@ -108,7 +121,7 @@ const leaks={name:'线稿查漏',mount(root){
     }
     worker.onmessage=e=>finish(e.data)
     worker.onerror=()=>finish('检测失败，请尝试较小的图片')
-    worker.postMessage([ink,w,h,+$('#gap').value,method.value,points],[ink.buffer])
+    worker.postMessage([ink,w,h,+$('#gap').value,method.value,points,+$('#sensitivity').value,$('#outerOnly').checked],[ink.buffer])
   }
   function init(width,height,name){
     view.width=original.width=w=width
@@ -135,7 +148,8 @@ const leaks={name:'线稿查漏',mount(root){
   stage.ondragover=e=>e.preventDefault()
   stage.ondrop=e=>{e.preventDefault();load(e.dataTransfer.files[0])}
   $('#zoom').onchange=render
-  for(const [slider,out] of [['#gap','#scale'],['#threshold','#level']]){
+  $('#outerOnly').onchange=scan
+  for(const [slider,out] of [['#sensitivity','#sensitivityValue'],['#gap','#scale'],['#threshold','#level']]){
     $(slider).oninput=()=>$(out).textContent=$(slider).value+(slider==='#gap'?' px':'')
     $(slider).oninput()
     $(slider).onchange=scan

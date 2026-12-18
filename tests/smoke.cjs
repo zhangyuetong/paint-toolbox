@@ -35,6 +35,6 @@ async function run(){
     return results
   })()`})
   console.log(JSON.stringify(res))
-  if(res.exceptionDetails||res.result?.value?.length!==12)throw Error('Browser check failed')
+  if(res.exceptionDetails||res.result?.value?.length!==13)throw Error('Browser check failed')
 }
 run().finally(()=>chrome.kill())

@@ -1,4 +1,5 @@
-function analyze(ink,w,h,gap,mode,points=[]){
+function analyze(ink,w,h,gap,mode,points=[],sensitivity=15,outerOnly=true){
+  if(mode==='topology')return topology(ink,w,h,gap,sensitivity,outerOnly)
   if(mode==='original')return detect(ink,w,h,gap)
   const n=w*h,r=gap/2,q=new Int32Array(n),cut=new Uint8Array(n)
   const dirs=[1,w,-1,-w], around=[-w,1-w,1,w+1,w,w-1,-1,-w-1]
