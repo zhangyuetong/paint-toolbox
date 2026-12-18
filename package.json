@@ -1,0 +1,17 @@
+{
+  "name": "paint-toolbox",
+  "private": true,
+  "scripts": {
+    "build": "node tools/bundle.mjs",
+    "portable": "node tools/portable.mjs",
+    "portable:surface": "node tools/portable.mjs --surface-only",
+    "thumbs": "node tools/thumbs.mjs",
+    "test": "node tests/test.mjs && node tests/figure.mjs",
+    "test:browser": "node tools/portable.mjs && node tests/figure-browser.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "three": "0.187.0"
+  }
+}
