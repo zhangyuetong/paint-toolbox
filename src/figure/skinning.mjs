@@ -1,4 +1,40 @@
 import {Box3, BufferAttribute, BufferGeometry, DynamicDrawUsage, Sphere, Vector3} from 'three'
+import {lowerRibHeight} from './stature.mjs'
+
+// The lower lateral rib cage follows the chest when turning. The original
+// MPFB skin can rotate with the waist there. Transfer only spinal weights,
+// fading to the original skin along the belly, back and below the ribs.
+export function bindChest(rig,shape,v,{indices,weights,stride}) {
+  const bottom=lowerRibHeight(shape,rig.anchors)
+  const {spine_01,spine_02,spine_03}=rig.byName
+  const s=shape.height/174
+  const ramp=x=>Math.min(1,Math.max(0,x))
+  const smooth=x=>x*x*(3-2*x)
+  for (let i=0,k=0;i<v.length;i+=3,k+=stride) {
+    const above=ramp(((v[i+1]-bottom)/s+.10)/.14)
+    const side=ramp(Math.abs(v[i])/(.115*s))
+    // Centre the front-to-back transition on the spine. On shallow
+    // chests the lateral ribs can reach this plane during rotation.
+    const front=ramp(.5+(v[i+2]-rig.anchors['spine-2'].z)/(.07*s))
+    const fraction=smooth(above)*smooth(side)*front
+    if (!fraction) continue
+    let next=k,transfer=0
+    for (let j=k;j<k+stride && weights[j];j++) {
+      const id=indices[j]
+      let w=weights[j]
+      if (id===spine_01.index || id===spine_02.index) {
+        transfer+=w*fraction
+        w*=1-fraction
+      }
+      if (w) {indices[next]=id;weights[next++]=w}
+    }
+    if (!transfer) continue
+    if (next===k+stride) throw Error('胸廓蒙皮权重超出容量')
+    indices[next]=spine_03.index
+    weights[next++]=transfer
+    if (next<k+stride) weights[next]=0
+  }
+}
 
 // Keep axial twist away from the axilla and elbow, and blend it in along
 // the shaft. The atlas and the cast sample the same bind-space ramp.
@@ -9,7 +45,7 @@ export function splitTwist(rig, positions, source, strength, stride) {
   for (let i=0; i<source.length; i+=stride) {
     let k=i+2*i/stride
     for (let j=i; j<i+stride && strength[j]; j++) {
-      const bone=rig.bones[source[j]]
+      const bone=rig.skinBones[source[j]]
       const w=strength[j]
       if (!bone.swing) {
         indices[k]=bone.index
@@ -33,7 +69,8 @@ export function splitTwist(rig, positions, source, strength, stride) {
 
 // Translation encoded by .5 * (tx,ty,tz,0) * rotation.
 // Real and dual parts are interleaved per bone.
-export function palette(bones, dst = new Float32Array(bones.length*8)) {
+export function palette(bones, result={data:new Float32Array(bones.length*8)}) {
+  const dst=result.data
   for (const b of bones) {
     const {x,y,z,w} = b.q
     const {x:a,y:c,z:d} = b.shift
@@ -47,37 +84,86 @@ export function palette(bones, dst = new Float32Array(bones.length*8)) {
     dst[i+6] = .5*(d*w+a*y-c*x)
     dst[i+7] = -.5*(a*x+c*y+d*z)
   }
-  return dst
+  // At most two inverted arms. A few torso points use both swings,
+  // so each branch must keep the other arm's interpolation intact.
+  const arms=bones.filter(b=>b.swing?.fade)
+  function variants(data,i) {
+    if (i===arms.length) return {data}
+    const b=arms[i],{index,fade}=b.swing
+    const full=data.slice()
+    full.copyWithin(index*8,b.index*8,b.index*8+8)
+    return {index,fade,base:variants(data,i+1),full:variants(full,i+1)}
+  }
+  result.variants=arms.length ? variants(dst,0) : null
+  return result
 }
 
-// Approximate dual quaternion skinning (Kavan et al., 2008). The first
-// influence is strongest. Flip antipodes before blending. The factor 2/|q|²
-// folds normalization into the rotation and translation of each point.
-export function skin(src, dst, mats, indices, weights, stride=4) {
-  for (let i=0, j=0; i<src.length; i+=3, j+=stride) {
-    const first = indices[j]*8
-    let x=0, y=0, z=0, w=0, a=0, b=0, c=0, d=0
-    for (let k=j; k<j+stride; k++) {
-      let t = weights[k]
-      if (t === 0) break
-      const p = indices[k]*8
-      if (k !== j && mats[p]*mats[first]+mats[p+1]*mats[first+1]+
-          mats[p+2]*mats[first+2]+mats[p+3]*mats[first+3] < 0) t = -t
-      x+=mats[p]*t
-      y+=mats[p+1]*t
-      z+=mats[p+2]*t
-      w+=mats[p+3]*t
-      a+=mats[p+4]*t
-      b+=mats[p+5]*t
-      c+=mats[p+6]*t
-      d+=mats[p+7]*t
+// Dual quaternion skinning (Kavan et al., 2008). The sign of a relative
+// half-turn is ambiguous. Transfer only that influence to point blending
+// as the dot product approaches zero. A tiny third weight must not switch
+// the other bones to a different blend. No dependence on frame history.
+function skinPoint(src,dst,mats,indices,weights,stride,i,j) {
+  const first = indices[j]*8
+  const u=src[i], v=src[i+1], r=src[i+2]
+  let x=0, y=0, z=0, w=0, a=0, b=0, c=0, d=0
+  let sum=0,linear=0,lx=0,ly=0,lz=0
+  for (let k=j; k<j+stride; k++) {
+    let t = weights[k]
+    if (t === 0) break
+    sum+=t
+    const p = indices[k]*8
+    if (k!==j) {
+      const X=mats[p],Y=mats[p+1],Z=mats[p+2],W=mats[p+3]
+      const dot=X*mats[first]+Y*mats[first+1]+Z*mats[first+2]+W*mats[first+3]
+      const h=Math.abs(dot)/.18
+      if (h<1) {
+        const f=t*(1-h*h*(3-2*h))
+        const A=mats[p+4],B=mats[p+5],C=mats[p+6],D=mats[p+7]
+        const tx=Y*r-Z*v,ty=Z*u-X*r,tz=X*v-Y*u
+        lx+=f*(W*tx+Y*tz-Z*ty+W*A-D*X+Y*C-Z*B)
+        ly+=f*(W*ty+Z*tx-X*tz+W*B-D*Y+Z*A-X*C)
+        lz+=f*(W*tz+X*ty-Y*tx+W*C-D*Z+X*B-Y*A)
+        linear+=f
+        t-=f
+      }
+      if (dot<0) t=-t
     }
-    const s = 2/(x*x+y*y+z*z+w*w)
-    const u=src[i], v=src[i+1], r=src[i+2]
-    const tx=y*r-z*v, ty=z*u-x*r, tz=x*v-y*u
-    dst[i]   = u+s*(w*tx+y*tz-z*ty + w*a-d*x+y*c-z*b)
-    dst[i+1] = v+s*(w*ty+z*tx-x*tz + w*b-d*y+z*a-x*c)
-    dst[i+2] = r+s*(w*tz+x*ty-y*tx + w*c-d*z+x*b-y*a)
+    x+=mats[p]*t
+    y+=mats[p+1]*t
+    z+=mats[p+2]*t
+    w+=mats[p+3]*t
+    a+=mats[p+4]*t
+    b+=mats[p+5]*t
+    c+=mats[p+6]*t
+    d+=mats[p+7]*t
+  }
+  const scale=linear ? 2/sum : 0
+  const s=(2-scale*linear)/(x*x+y*y+z*z+w*w)
+  const tx=y*r-z*v, ty=z*u-x*r, tz=x*v-y*u
+  dst[i]   = u+s*(w*tx+y*tz-z*ty + w*a-d*x+y*c-z*b)+scale*lx
+  dst[i+1] = v+s*(w*ty+z*tx-x*tz + w*b-d*y+z*a-x*c)+scale*ly
+  dst[i+2] = r+s*(w*tz+x*ty-y*tx + w*c-d*z+x*b-y*a)+scale*lz
+}
+
+export function skin(src,dst,{data,variants},indices,weights,stride=4) {
+  // Interpolate in point space so even the reference quaternion can
+  // pass through the singularity. Evaluate only the affected branches.
+  function blend(node,i,j) {
+    if (node.data) return skinPoint(src,dst,node.data,indices,weights,stride,i,j)
+    blend(node.base,i,j)
+    for (let k=j;k<j+stride && weights[k];k++) {
+      if (indices[k]!==node.index) continue
+      const x=dst[i],y=dst[i+1],z=dst[i+2]
+      blend(node.full,i,j)
+      dst[i]=x+node.fade*(dst[i]-x)
+      dst[i+1]=y+node.fade*(dst[i+1]-y)
+      dst[i+2]=z+node.fade*(dst[i+2]-z)
+      break
+    }
+  }
+  for (let i=0,j=0;i<src.length;i+=3,j+=stride) {
+    if (variants) blend(variants,i,j)
+    else skinPoint(src,dst,data,indices,weights,stride,i,j)
   }
 }
 
@@ -91,10 +177,10 @@ export function geometry(positions, indices) {
   return geom
 }
 
-export function refresh(geom) {
+export function refresh(geom,faces=geom.index.array) {
   // Avoid hundreds of thousands of BufferAttribute reads per pointer move.
   const {position, normal} = geom.attributes
-  const v = position.array, n = normal.array, f = geom.index.array
+  const v = position.array, n = normal.array, f = faces
   n.fill(0)
   for (let i=0; i<f.length; i+=3) {
     const a=f[i]*3, b=f[i+1]*3, c=f[i+2]*3
@@ -158,8 +244,8 @@ export class Subdivision {
     this.geom = geometry(this.output,indices)
   }
 
-  update(input) {
-    const {count,faceCount,quads,edges,valence,output} = this
+  interpolate(input,output) {
+    const {count,faceCount,quads,edges,valence} = this
     output.fill(0,0,3*count)
     for (let i=0, f=count*3; i<quads.length; i+=4,f+=3) {
       const a=quads[i]*3, b=quads[i+1]*3, c=quads[i+2]*3, d=quads[i+3]*3
@@ -180,6 +266,10 @@ export class Subdivision {
       const a=edges[i]*3, b=edges[i+1]*3, c=edges[i+2]*3, d=edges[i+3]*3
       for (let k=0; k<3; k++) output[j+k] = .25*(input[a+k]+input[b+k]+output[c+k]+output[d+k])
     }
+  }
+
+  update(input) {
+    this.interpolate(input,this.output)
     refresh(this.geom)
   }
 }

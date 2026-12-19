@@ -1,11 +1,49 @@
-import {Euler, Matrix3, Matrix4, Quaternion, Vector3} from 'three'
-import {chains, clamp, rangeFor, sideOf, sideSign} from './joints.mjs'
+import {Euler, Matrix3, Matrix4, Quaternion, Ray, Vector3} from 'three'
+import {chains, clamp, isHand, joints, rangeFor, sideOf, sideSign, sides} from './joints.mjs'
+import {Shoulder} from './shoulder.mjs'
+import {Knee} from './knee.mjs'
 
 const rad = Math.PI / 180
 const down = new Vector3(0,-1,0), forward = new Vector3(0,0,1)
 const vec = (a,b) => new Vector3().subVectors(b,a)
-const euler = (x=0,y=0,z=0,order='XYZ') =>
-  new Quaternion().setFromEuler(new Euler(rad*x,rad*y,rad*z,order))
+function rotation(id,values,out=new Quaternion(),hinge) {
+  const {axes,order}=joints[id]
+  const r=new Euler(0,0,0,order)
+  for (let i=0;i<axes.length;i++) {
+    const {component,sign}=axes[i]
+    r[component]=sign*values[i]*rad
+  }
+  out.setFromEuler(r)
+  if (hinge) {
+    // Carry the first control axis through exactly the rotations that
+    // precede it. The signed moment uses positive local coordinates.
+    const axis=axes[0].component
+    hinge.set(0,0,0)
+    hinge[axis]=1
+    if (order[0]!==axis.toUpperCase()) {
+      for (const c of order.slice(order.indexOf(axis.toUpperCase()))) r[c.toLowerCase()]=0
+      hinge.applyEuler(r)
+    }
+  }
+  return out
+}
+
+// Return anatomical radians in the same order as the editor controls.
+export function jointAngles(id,q,r=new Euler()) {
+  const {axes,order}=joints[id]
+  r.setFromQuaternion(q,order)
+  return axes.map(({component,sign})=>sign*r[component])
+}
+
+// Anatomical references shared by the muscle lines, mesh and contact layers.
+export function resolveFrame(rig,name,side) {
+  if (name==='blade' || name==='collar') return rig.byName['clavicle_'+side].shoulder[name]
+  if (name==='patella') return rig.byName['calf_'+side].knee
+  if (name==='ulna' || name==='radius') return rig.byName['lowerarm_'+side][name]
+  const bone=rig.byName[name+'_'+side]??rig.byName[name]
+  if (!bone) throw Error('Missing anatomical frame '+name+' '+side)
+  return bone
+}
 
 // Build the anatomical frame with -Y along the long axis and Z in the
 // preferred flexion plane. The source pose has both elbows partly bent.
@@ -14,6 +52,65 @@ function basis(direction, front) {
   const x = new Vector3().crossVectors(y,front).normalize()
   const z = new Vector3().crossVectors(x,y)
   return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,y,z))
+}
+
+// Atlas palm coordinates in units of wrist-to-middle-knuckle length.
+// The thumb metacarpal starts on the carpus, proximal to the skin rig's
+// thenar landmark. Use the same map with and without the anatomy pack.
+export function palmPoint(out,sign,x,y,z) {
+  const dist=808-y
+  return out.set(-sign*(z-114-.21*dist)*.78,-dist,(sign*x-253-.11*dist)*.83).divideScalar(91)
+}
+
+function palmFrame(anchors,side) {
+  const at=id=>anchors[side+'-'+id]
+  return basis(vec(at('hand'),at('finger-3-1')),vec(at('finger-5-1'),at('finger-2-1')))
+}
+
+// The source finger landmarks sit close to the nail side of the skin.
+// Centre each hinge between both surfaces along its bending direction.
+// Fit only once per body, before constructing the rest and moving rigs.
+export function fitHands({quads,bones,indices},vertices,anchors) {
+  const ray=new Ray(),hit=new Vector3()
+  const point=i=>new Vector3().fromArray(vertices,3*i)
+  for (const side of sides) {
+    const sign=side==='l'?1:-1
+    const frame=palmFrame(anchors,side)
+    const wrist=anchors[side+'-hand']
+    const faces=[]
+    for (let i=0;i<quads.length;i+=4) {
+      const name=bones[indices[4*quads[i]]][0]
+      if (sideOf(name)!==side || !isHand(name)) continue
+      faces.push([point(quads[i]),point(quads[i+1]),point(quads[i+2]),point(quads[i+3])])
+    }
+    function depth(origin,direction) {
+      ray.set(origin,direction)
+      let distance=Infinity
+      for (const [a,b,c,d] of faces) {
+        if (ray.intersectTriangle(a,b,c,false,hit) || ray.intersectTriangle(a,c,d,false,hit)) {
+          distance=Math.min(distance,origin.distanceTo(hit))
+        }
+      }
+      return distance
+    }
+    const corrected={}
+    for (let j=1;j<=5;j++) {
+      const finger=side+'-finger-'+j+'-'
+      const pad=new Vector3(...(j===1?[0,0,-1]:[-sign,0,0])).applyQuaternion(frame)
+      for (let i=j===1?2:1;i<=3;i++) {
+        const head=anchors[finger+i]
+        const axis=vec(anchors[finger+Math.max(1,i-1)],anchors[finger+(i+1)]).normalize()
+        const dir=pad.clone().projectOnPlane(axis).normalize()
+        const front=depth(head,dir),back=depth(head,dir.clone().negate())
+        // Some extreme morphs put a source landmark outside the mesh.
+        if (Number.isFinite(front+back)) corrected[finger+i]=head.clone().addScaledVector(dir,(front-back)/2)
+      }
+    }
+    Object.assign(anchors,corrected)
+    const span=wrist.distanceTo(anchors[side+'-finger-3-1'])
+    anchors[side+'-finger-1-1']=palmPoint(new Vector3(),sign,sign*278.08,793.58,126.24)
+      .multiplyScalar(span).applyQuaternion(palmFrame(anchors,side)).add(wrist)
+  }
 }
 
 function bindFrame(name, head, tail, anchors) {
@@ -27,31 +124,11 @@ function bindFrame(name, head, tail, anchors) {
     return basis(direction, vec(head,joint('shoulder')))
   }
   if (/^(thigh|calf)_/.test(name)) return basis(direction, forward)
-  if (/^(hand|thumb|index|middle|ring|pinky)_/.test(name)) {
-    const axis = /^(hand|thumb)_/.test(name) ? vec(joint('hand'),joint('finger-3-1')) : direction
-    return basis(axis, vec(joint('finger-5-1'),joint('finger-2-1')))
+  if (name.startsWith('hand_')) return palmFrame(anchors,side)
+  if (joints[name].digit) {
+    return basis(direction,vec(joint('finger-5-1'),joint('finger-2-1')))
   }
   return new Quaternion()
-}
-
-function rotation(name, [a=0,b=0,c=0]) {
-  const sign = sideSign(name)
-  switch (name.split('_')[0]) {
-    case 'clavicle': return euler(0,-sign*b,sign*a)
-    case 'upperarm':
-    case 'thigh': return euler(-a,sign*c,sign*b,'XZY')
-    case 'lowerarm': return euler(-a,sign*b)
-    case 'calf': return euler(a,sign*b)
-    case 'hand': return euler(-b,0,-sign*a)
-    case 'foot': return euler(a,sign*c,sign*b,'YXZ')
-    case 'ball': return euler(a)
-    case 'thumb': return name.includes('_01_') ? euler(a,b*sign,-a*.45*sign) : euler(a*.82,sign*a*.6)
-    case 'index':
-    case 'middle':
-    case 'ring':
-    case 'pinky': return euler(-b,0,-sign*a)
-    default: return euler(a,b,-c,'YXZ')
-  }
 }
 
 const wrap = a => ((a+540)%360)-180
@@ -60,9 +137,8 @@ const distance = (a,b) => wrap(a-b)**2
 // The two XZY decompositions describe the same orientation. Prefer the
 // feasible one closest to the previous angles, including overhead reaches.
 function decompose(q, chain, old, limited) {
-  const r = new Euler().setFromQuaternion(q,'XZY')
-  const {sign,top} = chain
-  const base = [-r.x/rad, r.z*sign/rad, r.y*sign/rad]
+  const {top}=chain
+  const base=jointAngles(top,q).map(x=>x/rad)
   const choices = [base, [wrap(base[0]+180), wrap(180-base[1]), wrap(base[2]+180)]]
   let best, score = Infinity
   for (const values of choices) {
@@ -77,9 +153,45 @@ function decompose(q, chain, old, limited) {
   return best
 }
 
+// Shaft centres measured in the neutral anatomy, scaled by forearm length.
+// Both proximal centres follow the hinge. Aim each shaft at its turning
+// wrist landmark, keeping its length fixed. Only the radius rolls axially.
+export const palmTurn=1.47
+class ForearmShaft {
+  constructor(bone,palette,radial) {
+    this.name=bone.name
+    this.index=palette.length
+    palette.push(this)
+    const sign=sideSign(bone.name)
+    const local=(x,y,z)=>new Vector3(sign*x,y,z).multiplyScalar(bone.length)
+    const elbow=radial ? local(.0545,-.044,-.0057) : local(-.0125,-.0067,-.0303)
+    const wrist=radial ? local(.0261,-.98,.0045) : local(-.0482,-.9726,.005)
+    elbow.applyQuaternion(bone.bind)
+    wrist.applyQuaternion(bone.bind)
+    this.axis=vec(elbow,wrist).normalize()
+    this.from=elbow.add(bone.head)
+    const turn=bone.bind.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0,1,0),-sign*palmTurn))
+      .multiply(bone.inverse)
+    this.wrist=wrist.applyQuaternion(turn).add(bone.head)
+    this.turn=radial ? turn : null
+    this.q=new Quaternion()
+    this.shift=new Vector3()
+  }
+
+  pose({swing,q,shift}) {
+    const elbow=this.shift.copy(this.from).applyQuaternion(swing.q).add(swing.shift)
+    const ray=this.wrist.clone().applyQuaternion(q).add(shift).sub(elbow).normalize()
+    if (this.turn) this.q.copy(q).multiply(this.turn)
+    else this.q.copy(swing.q)
+    const axis=this.axis.clone().applyQuaternion(this.q)
+    this.q.premultiply(new Quaternion().setFromUnitVectors(axis,ray))
+    elbow.sub(this.from.clone().applyQuaternion(this.q))
+  }
+}
+
 export class Rig {
   constructor(data, anchors) {
-    this.anchors = anchors
+    this.anchors=anchors
     this.byName = {}
     this.bones = data.bones.map(([name, parent, start, end], index) => {
       const head = anchors[data.joints[start]], tail = anchors[data.joints[end]]
@@ -89,9 +201,15 @@ export class Rig {
         length:head.distanceTo(tail), pos:new Vector3(), tip:new Vector3(),
         frame:new Quaternion(), q:new Quaternion(), shift:new Vector3()
       }
+      if (/^(lowerarm|calf|foot)_/.test(name)) bone.flexionAxis=new Vector3()
       this.byName[name] = bone
       return bone
     })
+    // The thumb rays are oblique even at zero input. Preserve their
+    // neutral offsets, then bend each segment in its own local frame.
+    for (const b of this.bones) if (joints[b.name].digit===1) {
+      b.neutral=this.byName[b.parent].inverse.clone().multiply(b.bind)
+    }
     this.order = []
     const visit = parent => {
       for (const bone of this.bones) {
@@ -109,7 +227,19 @@ export class Rig {
     for (const arm of this.bones.filter(b=>/^(upper|lower)arm_/.test(b.name))) {
       arm.swing={index:this.skinBones.length,q:new Quaternion(),shift:new Vector3()}
       this.skinBones.push(arm.swing)
+      if (arm.name.startsWith('lowerarm_')) {
+        arm.radius=new ForearmShaft(arm,this.skinBones,true)
+        arm.ulna=new ForearmShaft(arm,this.skinBones,false)
+      }
     }
+    for (const b of this.bones.filter(b=>b.name.startsWith('clavicle'))) {
+      b.shoulderBase=new Quaternion()
+      b.shoulder=new Shoulder(b,this.skinBones)
+    }
+    this.knees=this.bones.filter(b=>b.name.startsWith('calf')).map(b=>{
+      b.knee=new Knee(b,this.skinBones)
+      return b
+    })
   }
 
   forward(pose, assist, order=this.order) {
@@ -118,34 +248,36 @@ export class Rig {
       const parent = this.byName[b.parent], id = b.name
       if (parent) b.pos.copy(b.head).applyQuaternion(parent.q).add(parent.shift)
       else b.pos.fromArray(root)
-      b.frame.copy(rotation(id, angles[id]))
+      rotation(id,angles[id],b.frame,b.flexionAxis)
+      if (b.neutral) b.frame.premultiply(b.neutral)
+      if (b.flexionAxis) b.flexionAxis.applyQuaternion(parent.frame)
       if (parent) b.frame.premultiply(parent.shoulderBase ?? parent.frame)
-      if (id.startsWith('clavicle')) {
-        // Let the shoulder ride up and forward with the arm. Preserve the
-        // requested humerus direction independently of the girdle rotation.
-        b.shoulderBase ??= new Quaternion()
-        b.shoulderBase.copy(b.frame)
-        if (assist) {
-          const side = sideOf(id), sign = sideSign(id)
-          const dir = down.clone().applyQuaternion(rotation('upperarm_'+side, angles['upperarm_'+side]))
-          const elevation = Math.acos(clamp(-dir.y,-1,1))/rad
-          const lift = clamp((elevation-42)*.205,0,26)
-          b.frame.multiply(euler(0,-sign*dir.z*10,sign*lift))
-        }
+      if (b.shoulder) {
+        const arm='upperarm_'+sideOf(id)
+        b.shoulder.pose(b,parent,assist ? down.clone().applyQuaternion(rotation(arm,angles[arm])) : null)
       }
       b.q.copy(b.frame).multiply(b.inverse)
       b.shift.copy(b.head).applyQuaternion(b.q).negate().add(b.pos)
       b.tip.copy(b.tail).applyQuaternion(b.q).add(b.shift)
+      if (b.knee && order===this.order) b.knee.pose(parent,b,angles[id][0])
       if (b.swing && order===this.order) {
         const {q,shift}=b.swing
         if (id.startsWith('lowerarm')) {
-          q.copy(parent.frame).multiply(euler(-angles[id][0])).multiply(b.inverse)
+          q.copy(parent.frame).multiply(rotation(id,[angles[id][0],0])).multiply(b.inverse)
         } else {
           const initial=vec(b.head,b.tail).normalize().applyQuaternion(parent.q)
           const current=vec(b.pos,b.tip).normalize()
+          // At opposite directions there is no unique shortest swing.
+          // Fade its contribution to the actual solved arm in point space.
+          const t=clamp((1+initial.dot(current))/.02,0,1)
+          b.swing.fade=1-t*t*(3-2*t)
           q.setFromUnitVectors(initial,current).multiply(parent.q)
         }
         shift.copy(b.head).applyQuaternion(q).negate().add(b.pos)
+        if (b.radius) {
+          b.radius.pose(b)
+          b.ulna.pose(b)
+        }
       }
     }
   }
@@ -154,9 +286,9 @@ export class Rig {
     for (const b of this.bones) {
       b.pos.add(delta)
       b.tip.add(delta)
-      b.shift.add(delta)
-      if (b.swing) b.swing.shift.add(delta)
+      if (b.shoulder) b.shoulder.tip.add(delta)
     }
+    for (const b of this.skinBones) b.shift.add(delta)
   }
 
   pin(end) {
@@ -168,11 +300,11 @@ export class Rig {
   orientEnd(pose, end, world, limited) {
     const {mid, arm, sign} = chains[end]
     const rel = this.byName[mid].frame.clone().invert().multiply(world)
-    const r = new Euler().setFromQuaternion(rel,'YXZ')
+    const r=new Euler()
+    const values=jointAngles(end,rel,r)
     // The wrist itself has no longitudinal twist. Compensate on the forearm.
     if (arm) pose.angles[mid][1]=clamp(wrap(pose.angles[mid][1]+sign*r.y/rad),...rangeFor(mid,1,limited))
-    const values = arm ? [-sign*r.z/rad,-r.x/rad] : [r.x/rad,sign*r.z/rad,sign*r.y/rad]
-    pose.angles[end] = values.map((v,i) => clamp(v,...rangeFor(end,i,limited)))
+    pose.angles[end] = values.map((v,i) => clamp(v/rad,...rangeFor(end,i,limited)))
   }
 
   // Analytic two-link IK. Parallel transport the old bend plane, project the

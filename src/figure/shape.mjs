@@ -17,7 +17,7 @@ export const sculptGroups = [
     ['deltoid', '三角肌', 1, 'side'], ['biceps', '上臂整体', 1, 'side'],
     ['elbowFlexor', '肱二头肌区', 1, 'belly'], ['triceps', '肱三头肌', 1, 'belly'],
     ['forearmMuscle', '前臂', 1, 'side'], ['pecs', '胸肌', .84],
-    ['back', '背阔肌'], ['abs', '腹部线条'], ['glutes', '臀肌'],
+    ['back', '背阔肌'], ['abs', '腹部线条'], ['glutes', '臀部提拉'],
     ['quadriceps', '大腿整体', .96, 'side'], ['kneeExtensor', '股四头肌', 1, 'belly'],
     ['hamstrings', '大腿后群', 1, 'belly'], ['calves', '小腿整体', 1, 'side'],
     ['gastrocnemius', '腓肠肌', 1, 'belly']
@@ -26,6 +26,8 @@ export const sculptGroups = [
     ['faceFat', '面颊'], ['chestFat', '胸围', .7], ['chestShape', '胸部体积', .74],
     ['armFat', '上臂脂肪', .96, 'side'], ['forearmFat', '前臂脂肪', .95, 'side'],
     ['waist', '腰腹围度', 1.15], ['seat', '臀部体积'],
+    ['waistBreadth', '腰宽', 1, 'section'], ['waistForm', '腰侧饱满度', 1, 'section'],
+    ['hipForm', '臀侧饱满度', 1, 'section'],
     ['thighFat', '大腿脂肪', .86, 'side'], ['calfFat', '小腿脂肪', 1, 'side']
   ]],
   ['面部结构', [
@@ -55,9 +57,21 @@ export const bodyPresets = {
   '壮实': {sex:79, height:185, muscle:78, fat:77, chestDepth:30, waist:40, neckWidth:55}
 }
 
+// Rebuild with tools/fit-survey.mjs. Slider positions have no physiological
+// units. After fitting hand pivots, recalibrate span with the same shared
+// upper-arm, forearm and hand control, holding other measurements fixed.
+export const surveyPresets = {
+  '女组参照': {height:162.4,sex:0,muscle:50,fat:78.2,shoulders:23.4,hand:33.8,forearm:33.8,upperArm:33.8,
+    chestWidth:30.9,chestDepth:16.1,chestFat:28.9,waist:30,pelvis:-18.6,pelvisDepth:23.1,seat:-.8,
+    torso:2.4,glutes:-11.6,waistBreadth:22.5,waistForm:73,hipForm:94.9,calvesr:24.9,calvesl:24.9,foot:54.5},
+  '男组参照': {height:174.9,sex:100,muscle:50,fat:94.4,shoulders:15.6,hand:1.8,forearm:1.8,upperArm:1.8,
+    chestWidth:34.2,chestDepth:26.4,chestFat:53,waist:11.3,pelvis:-6.9,pelvisDepth:48.3,seat:4.1,
+    torso:21,glutes:-55.2,waistBreadth:55.2,waistForm:43.7,hipForm:48,calvesr:25.3,calvesl:25.3,foot:25.5}
+}
+
 export function newShape(preset = '均衡') {
   const shape = Object.fromEntries(Object.keys(shapeRanges).map(name => [name, 0]))
-  return Object.assign(shape, {african:33, asian:34, european:33}, bodyPresets[preset])
+  return Object.assign(shape, {african:33, asian:34, european:33}, bodyPresets[preset]??surveyPresets[preset])
 }
 
 // Normalize three independent artist-sculpted references. They never change
@@ -66,6 +80,71 @@ export function blendWeights(s) {
   const mix = [s.african, s.asian, s.european]
   const total = mix.reduce((a, b) => a + b)
   return total ? mix.map(value => value / total) : [1/3, 1/3, 1/3]
+}
+
+// Midline loop on the MPFB mesh. Subdivision retains the vertex numbers.
+export function navelLevel(v) {
+  return (v[3*4120+1]+v[3*4121+1])*.5
+}
+
+// Smooth the level of a projecting patch so it does not jump by a whole
+// edge as neighbouring vertices exchange places at the extremum.
+export function projectionLevel(band,tip,size) {
+  let h=0,total=0
+  for (const [y,z] of band) {
+    const w=Math.max(0,1-Math.abs(z-tip)/(.003*size))**2
+    h+=w*y
+    total+=w
+  }
+  return h/total
+}
+
+// Fill out the flanks between the two caliper axes. On a normalized
+// section u -> u + a*u*(1-u²) fixes the centre and the two extrema.
+// The fade is continuous from the lower ribs to the upper thighs.
+function shapeSections(data,v,anchors,shape) {
+  const waist=navelLevel(v)
+  const hip=anchors['r-upper-leg'].y
+  const scale=shape.height/174
+  let back=Infinity
+  const vertices=[],lower=[]
+  for (let i=0;i<data.count;i++) {
+    const k=i*3,y=v[k+1]
+    if (y<hip-.26*scale || y>waist+.15*scale) continue
+    if (!/^(pelvis|spine|thigh)/.test(data.bones[data.indices[4*i]][0])) continue
+    vertices.push(k)
+    if (v[k]<0 && Math.abs(y-hip)<.09*scale) {
+      lower.push([y,v[k+2]])
+      back=Math.min(back,v[k+2])
+    }
+  }
+  const seat=projectionLevel(lower,back,shape.height/100)
+  const span=waist-seat
+  function section(h,above,below,control,breadth=0) {
+    if (!control && !breadth) return
+    let left=0,near=Infinity,far=-Infinity
+    for (const i of vertices) {
+      // Penalize distance to the plane instead of switching samples
+      // abruptly when a row of vertices crosses a hard cutoff.
+      const cost=(v[i+1]-h)**2/(.06*scale)
+      left=Math.max(left,Math.abs(v[i])-cost)
+      near=Math.min(near,v[i+2]+cost)
+      far=Math.max(far,v[i+2]-cost)
+    }
+    const center=(near+far)/2, depth=(far-near)/2
+    for (const i of vertices) {
+      const dy=v[i+1]-h
+      const t=Math.abs(dy)/(dy>0?above:below)
+      if (t>=1) continue
+      const fade=1-t*t*(3-2*t)
+      const w=.0022*control*fade
+      const x=v[i],z=v[i+2]-center
+      v[i]+=x*(w*Math.max(-.25,1-(x/left)**2)+.001*breadth*fade)
+      v[i+2]+=w*z*Math.max(-.25,1-(z/depth)**2)
+    }
+  }
+  section(waist,.14*scale,span,shape.waistForm,shape.waistBreadth)
+  section(seat,span,.17*scale,shape.hipForm)
 }
 
 export function morph(data, shape) {
@@ -93,7 +172,7 @@ export function morph(data, shape) {
     }
   }
   for (const [name, , strength=1, mode] of details) {
-    if (name === 'head') continue
+    if (name === 'head' || mode==='section') continue
     for (const side of mode ? ['l','r'] : ['']) {
       const v = shape[name + (bilateral(mode) ? side : '')]
       if (mode==='belly') {
@@ -148,6 +227,12 @@ export function morph(data, shape) {
     out[i+1] = (out[i+1] - lo)*scale
     out[i+2] = (out[i+2] - center.z)*scale
   }
-  return {positions:out.subarray(0, data.count*3), anchors:Object.fromEntries(
-    data.joints.map(name => [name, anchor(name)]))}
+  const anchors=Object.fromEntries(data.joints.map(name=>[name,anchor(name)]))
+  if (shape.waistForm || shape.hipForm || shape.waistBreadth) shapeSections(data,out,anchors,shape)
+  // MPFB's leg controls are lateral to the femoral head centres. Relocate
+  // the pivot once for both skin and bones. Rounded ratios for the two
+  // survey presets: 172/182 and 180/215 mm (see figure-validation.md).
+  const hipScale=.94-.10*sex
+  for (const side of ['l','r']) anchors[side+'-upper-leg'].x*=hipScale
+  return {positions:out.subarray(0, data.count*3),anchors}
 }

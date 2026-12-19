@@ -9,6 +9,7 @@ import {resolve} from 'node:path'
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
 await mkdir('.cache',{recursive:true})
 await build({
+  define:{'import.meta.surfaceOnly':'true'},
   stdin:{resolveDir:process.cwd(),contents:`
     import {FigureModel} from './src/figure/model.mjs'
     import {unpack} from './src/figure/pack.mjs'

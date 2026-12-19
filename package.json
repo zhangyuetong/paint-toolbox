@@ -6,7 +6,16 @@
     "portable": "node tools/portable.mjs",
     "portable:surface": "node tools/portable.mjs --surface-only",
     "thumbs": "node tools/thumbs.mjs",
-    "test": "node tests/test.mjs && node tests/figure.mjs",
+    "audit:atlas": "node tools/atlas-audit.mjs && node tools/atlas-volume.mjs && node tools/atlas-contacts.mjs",
+    "audit:stature": "node tools/stature-poses.mjs",
+    "audit:tissue": "node tools/tissue-audit.mjs && node tools/tissue-stance.mjs",
+    "audit:shoulder": "node tools/shoulder-tissue.mjs && node tools/shoulder-profile.mjs",
+    "audit:response": "node tools/muscle-response.mjs",
+    "audit:joints": "node tests/articulation.mjs",
+    "audit:whole": "node tools/whole-tissue.mjs",
+    "audit:geometry": "node tools/geometry-audit.mjs",
+    "audit:muscle": "node tools/neutral-muscles.mjs && node tools/muscle-architecture.mjs",
+    "test": "node tests/test.mjs && node tests/muscle-unit.mjs && node tests/geometry.mjs && node tests/figure.mjs && node tests/figure-evidence.mjs",
     "test:browser": "node tools/portable.mjs && node tests/figure-browser.mjs"
   },
   "devDependencies": {

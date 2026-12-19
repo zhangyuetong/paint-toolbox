@@ -1,4 +1,6 @@
+import {bundles,motors} from './muscle-anatomy.mjs'
 import {Vector3} from 'three'
+import {jointAngles} from './rig.mjs'
 import {clamp, sides} from './joints.mjs'
 
 // For a drawing reference the volume centroid of the actual posed surface is
@@ -24,7 +26,7 @@ export function volumeCenter(v, quads) {
 
 const cross = (a,b,c) => (b.x-a.x)*(c.z-a.z)-(c.x-a.x)*(b.z-a.z)
 
-function hull(points) {
+export function convexHull(points) {
   if (points.length<3) return points
   points.sort((a,b) => a.x-b.x || a.z-b.z)
   const half = list => {
@@ -40,7 +42,7 @@ function hull(points) {
 }
 
 function sole(points) {
-  const ring=hull(points), centroid=new Vector3()
+  const ring=convexHull(points), centroid=new Vector3()
   let area=0
   for (let i=1;i<ring.length-1;i++) {
     const a=ring[0], b=ring[i], c=ring[i+1], w=cross(a,b,c)
@@ -100,7 +102,7 @@ export function support(v,center,data,snap=false) {
     if (/^(foot|ball)_/.test(name)) contacts[name.at(-1)].push(p)
     else other++
   }
-  const polygon=hull(points)
+  const polygon=convexHull(points)
   const inside = polygon.length >= 3 && polygon.every(
     (a,i) => cross(a,polygon[(i+1)%polygon.length],center) >= 0)
   const feet={}
@@ -156,63 +158,71 @@ export function settle(model,state,left=.5) {
   return saved?'已靠近支撑位置，进一步移动会超出关节范围。':'当前约束下无法继续移动。'
 }
 
-// Normalized gravitational moment of the distal segment about its hinge.
-// The axis is in world space so a dangling arm does not bulge like a held one.
-function load(bone) {
-  const lever = bone.tip.clone().sub(bone.pos).normalize()
-  const axis = new Vector3(1,0,0)
-  if (bone.swing) axis.applyQuaternion(bone.bind).applyQuaternion(bone.swing.q)
-  else axis.applyQuaternion(bone.frame)
-  return new Vector3(lever.z,0,-lever.x).dot(axis)
+// Project a vertical force onto the rig's flexion axis. Gravity acts
+// down at the distal end, ground reaction up at the pressure centre.
+function moment({pos,length,flexionAxis},point,force) {
+  return ((pos.z-point.z)*flexionAxis.x+(point.x-pos.x)*flexionAxis.z)*force/length
 }
 
-// Project (pressure center - joint) x upward force onto the flexion axis.
-// Normalize lengths so changing only the stature keeps the visual response.
-function supportMoment(bone,frame,reaction) {
-  if (!reaction) return 0
-  const {point,share}=reaction, p=bone.pos
-  const axis=new Vector3(1,0,0).applyQuaternion(frame)
-  return ((p.z-point.z)*axis.x+(point.x-p.x)*axis.z)*share/bone.length
+// Only solved frames enter recruitment. A joint may have several equivalent
+// slider triples, especially at 90 degrees of abduction and after IK.
+function relative(parent,child) {
+  return parent.clone().invert().multiply(child)
 }
 
-export function activation(rig,pose,reactions=null) {
-  const values = {}
+export function muscleSignals(rig,reactions=null) {
+  const values={}
+  const {pelvis,spine_03:chest,neck_01}=rig.byName
+  const [neck,neckTurn]=jointAngles(neck_01.name,relative(chest.frame,neck_01.frame))
+  const trunk=relative(pelvis.frame,chest.frame)
+  // Components of the rotation vector stay continuous past 90° of flexion.
+  const r=Math.hypot(trunk.x,trunk.y,trunk.z)
+  const scale=r ? 2*Math.atan2(r,Math.abs(trunk.w))*Math.sign(trunk.w)/r : 0
   for (const side of sides) {
-    const get = part => rig.byName[part+'_'+side]
-    const angle = part => pose.angles[part+'_'+side][0]*Math.PI/180
-    const arm = get('upperarm'), lower = get('lowerarm'), leg = get('calf')
-    const elbow = Math.sin(.5*angle('lowerarm')), knee = Math.sin(.5*angle('calf'))
-    const up = (arm.tip.y-arm.pos.y)/arm.length
-    const flexion = angle('foot')
+    const sign=side==='l'?1:-1
+    const get=part=>rig.byName[part+'_'+side]
+    const arm=get('upperarm'),fore=get('lowerarm'),thigh=get('thigh'),leg=get('calf'),foot=get('foot')
+    const {blade,collar}=get('clavicle').shoulder
+    const clavicle=new Vector3(sign,0,0).applyQuaternion(relative(chest.frame,collar.q))
+    const shoulder=relative(blade.q,arm.frame)
+    const reach=new Vector3(0,-1,0).applyQuaternion(shoulder)
+    const front=Math.max(0,new Vector3(0,-1,0).applyQuaternion(relative(chest.frame,arm.frame)).z)
+    // Signed swing in the pelvis plane. Suppress the undefined direction
+    // of a fully inverted shaft outside the normal range.
+    const hip=new Vector3(0,-1,0).applyQuaternion(relative(pelvis.frame,thigh.frame))
+    const swing=Math.hypot(hip.x,hip.z)
+    const angle=swing<.05 && hip.y<0 ? 1 : Math.atan2(swing,-hip.y)/Math.max(swing,.05)
+    const [elbow,supination]=jointAngles(fore.name,relative(arm.frame,fore.frame))
+    const [knee]=jointAngles(leg.name,relative(thigh.frame,leg.frame))
+    const [ankle]=jointAngles(foot.name,relative(leg.frame,foot.frame))
+    const up=(arm.tip.y-arm.pos.y)/arm.length
     const support=reactions?.[side]
-    const stance=support?.share??0
-    const kneeMoment=supportMoment(leg,get('thigh').frame,support)
-    const ankleMoment=supportMoment(get('foot'),leg.frame,support)
-    const tension = v => clamp(v,0,1)
-    values[side] = {
-      biceps:tension(.76*elbow + .42*load(lower)),
-      triceps:tension(.25 - .24*elbow - .61*load(lower)),
-      deltoid:tension(.78*Math.sqrt(Math.max(0,1-up*up)) + .54*(up+1)/2),
-      hamstrings:tension(.76*knee - .27*load(leg) + .65*Math.max(0,-kneeMoment)),
-      quadriceps:tension(.13 + .42*Math.sin(angle('calf')) + .26*load(leg) +
-        .16*stance + 1.75*Math.max(0,kneeMoment)),
-      calves:tension(.13 + .8*Math.sin(flexion) - .24*knee + .12*stance +
-        1.35*Math.max(0,-ankleMoment))
-    }
+    const kneeMoment=support ? moment(leg,support.point,support.share) : 0
+    const ankleMoment=support ? moment(foot,support.point,support.share) : 0
+    values[side]={bias:1,stance:support?.share??0,
+      elbowCurl:Math.sin(.5*elbow),pronation:-supination,armLoad:moment(fore,fore.tip,-1),
+      kneeCurl:Math.sin(.5*knee),kneeBend:Math.sin(knee),legLoad:moment(leg,leg.tip,-1),
+      hip:hip.z*angle,hipSide:sign*hip.x*angle,ankle,plantar:Math.sin(ankle),
+      kneeSupport:Math.max(0,kneeMoment),kneeOpposite:Math.max(0,-kneeMoment),
+      ankleSupport:Math.max(0,-ankleMoment),
+      armLever:Math.hypot(arm.tip.x-arm.pos.x,arm.tip.z-arm.pos.z)/arm.length,armLift:(up+1)/2,
+      swing:reach.z,adduction:Math.max(0,-sign*reach.x),forward2:front*front,
+      // The sine of axial twist weighted by cos²(half swing). This has
+      // no branch cut when crossing overhead or negating a quaternion.
+      inward:-sign*2*shoulder.w*shoulder.y,
+      shrug:clavicle.y,protract:clavicle.z,
+      bend:scale*trunk.x,twist:sign*scale*trunk.y,lean:-sign*scale*trunk.z,
+      neck,neckTurn:-sign*neckTurn}
   }
   return values
 }
 
-// The cast and the atlas must agree on which region contracts, which
-// joint to edit and where along the shaft the muscle belly lies.
-export const muscles = {
-  biceps:     {part:'upperarm',joint:'lowerarm',size:'elbowFlexor',center:.56,width:.32,facing:1,shorten:.38},
-  triceps:    {part:'upperarm',joint:'lowerarm',size:'triceps',center:.48,width:.34,facing:-1,shorten:.22},
-  deltoid:    {part:'upperarm',joint:'upperarm',size:'deltoid',center:.15,width:.23,facing:0,shorten:.21},
-  quadriceps: {part:'thigh',joint:'calf',size:'kneeExtensor',center:.57,width:.4,facing:1,shorten:.19},
-  hamstrings: {part:'thigh',joint:'calf',size:'hamstrings',center:.5,width:.34,facing:-1,shorten:.2},
-  calves:     {part:'calf',joint:'foot',size:'gastrocnemius',center:.32,width:.28,facing:-1,shorten:.26}
-}
+// A surface patch averages the same bundles it covers in the atlas.
+const envelopes=Object.entries(motors).filter(([,m])=>m.field).map(([muscle,m])=>{
+  const drivers=bundles.filter(b=>b.motor===muscle && b.field).map(b=>b.id)
+  if (!drivers.length) throw Error('Empty muscle field '+muscle)
+  return {muscle,drivers,...m.field}
+})
 
 // Precompute muscle belly envelopes in bind space. Approximate constant
 // volume by increasing cross-section as the active fibers shorten. Keep
@@ -220,7 +230,7 @@ export const muscles = {
 export function muscleFields(rig, data, positions, shape) {
   const fields = []
   for (const side of sides) {
-    for (const [muscle,{part,center,width,facing,shorten}] of Object.entries(muscles)) {
+    for (const {muscle,drivers,part,center,width,facing} of envelopes) {
       const bone = rig.byName[part+'_'+side]
       const delta = [], local = new Vector3()
       for (let i=0; i<data.count; i++) {
@@ -239,22 +249,72 @@ export function muscleFields(rig, data, positions, shape) {
         delta.push(i*3,local.x,local.y,local.z)
       }
       const strength = (.55+.007*shape.muscle)*(1-.005*shape.fat)
-      fields.push({delta:Float32Array.from(delta),side,muscle,shorten:shorten*strength})
+      // Outward is lateral for a shoulder cap, anterior/posterior for
+      // flexors and extensors. Carry this axis through the bind rotation.
+      const normal=(facing ? new Vector3(0,0,facing) : new Vector3(side==='l'?1:-1,0,0))
+        .applyQuaternion(bone.bind)
+      fields.push({delta:Float32Array.from(delta),side,muscle,drivers,normal,strength})
     }
   }
   return fields
 }
 
-export function contract(source,dst,fields,active,amount) {
+export function contract(source,dst,fields,units) {
   dst.set(source)
-  for (const {delta,side,muscle,shorten} of fields) {
-    const contraction = shorten*active[side][muscle]
-    const t = (1/Math.sqrt(1-contraction)-1)*amount/100
+  for (const {delta,side,drivers,normal,strength} of fields) {
+    let t=0,extra=0
+    for (const id of drivers) {
+      const {width,depth}=units[side][id].stretch
+      t+=width-1
+      extra+=depth-width
+    }
+    if (!t && !extra) continue
+    t*=strength/drivers.length
+    extra*=strength/drivers.length
     for (let k=0; k<delta.length; k+=4) {
       const i = delta[k]
       dst[i] += t*delta[k+1]
       dst[i+1] += t*delta[k+2]
       dst[i+2] += t*delta[k+3]
+      if (extra) {
+        const d=extra*(normal.x*delta[k+1]+normal.y*delta[k+2]+normal.z*delta[k+3])
+        dst[i]+=d*normal.x; dst[i+1]+=d*normal.y; dst[i+2]+=d*normal.z
+      }
+    }
+  }
+}
+
+// Resist radial collapse while the tension solver untwists the skin. A
+// distance constraint along a short edge alone can squeeze a raised arm
+// down to the shaft of the humerus. Use the current body's own radii and
+// leave the ends of the shaft free to fold over the neighbouring joints.
+class ShaftContact {
+  constructor(bone,data,rest) {
+    this.bone=bone
+    this.axis=new Vector3()
+    const p=new Vector3(), samples=[]
+    for (let i=0;i<data.count;i++) {
+      if (data.indices[4*i]!==bone.index) continue
+      p.fromArray(rest,3*i).sub(bone.head).applyQuaternion(bone.inverse)
+      const t=-p.y/bone.length
+      const influence=clamp((data.weights[4*i]-120)/120,0,1)*
+        clamp((t-.08)/.18,0,1)*clamp((.91-t)/.14,0,1)
+      if (influence>0) samples.push(3*i,Math.hypot(p.x,p.z)*.94,.56*influence)
+    }
+    this.samples=Float32Array.from(samples)
+  }
+  contact(v) {
+    const {bone,samples,axis}=this
+    const {x,y,z}=axis.copy(bone.tip).sub(bone.pos).normalize()
+    for (let k=0;k<samples.length;k+=3) {
+      const i=samples[k],r=samples[k+1]
+      const u=v[i]-bone.pos.x,w=v[i+1]-bone.pos.y,h=v[i+2]-bone.pos.z
+      const along=x*u+y*w+z*h
+      const a=u-along*x,b=w-along*y,c=h-along*z
+      const d=a*a+b*b+c*c
+      if (d>=r*r || d<1e-12) continue
+      const s=(r/Math.sqrt(d)-1)*samples[k+2]
+      v[i]+=s*a; v[i+1]+=s*b; v[i+2]+=s*c
     }
   }
 }
@@ -264,7 +324,7 @@ export function contract(source,dst,fields,active,amount) {
 // Allow natural compression and modest extension. Quad diagonals transmit
 // shear, and alternating the sweep avoids pulling consistently to one side.
 export class SkinTension {
-  constructor(data,edges,rest) {
+  constructor(data,edges,rest,rig) {
     const constraints=[]
     const mobile=new Uint8Array(data.count)
     for (let i=0;i<data.count;i++) {
@@ -284,6 +344,17 @@ export class SkinTension {
       edge(q[i+1],q[i+3])
     }
     this.links=Float32Array.from(constraints)
+    this.contacts=rig.bones.filter(b=>/^(upperarm|lowerarm|thigh|calf)_/.test(b.name))
+      .map(b=>new ShaftContact(b,data,rest))
+    for (const side of sides) {
+      const {shoulder}=rig.byName['clavicle_'+side]
+      shoulder.bind(rest,rig.byName.spine_03)
+      this.contacts.push(shoulder)
+    }
+    for (const calf of rig.knees) {
+      calf.knee.bind(calf,rest)
+      this.contacts.push(calf.knee)
+    }
   }
   project(v) {
     const links=this.links
@@ -298,6 +369,7 @@ export class SkinTension {
         v[a]+=t*x; v[a+1]+=t*y; v[a+2]+=t*z
         v[b]-=t*x; v[b+1]-=t*y; v[b+2]-=t*z
       }
+      for (const c of this.contacts) c.contact(v)
     }
   }
 }

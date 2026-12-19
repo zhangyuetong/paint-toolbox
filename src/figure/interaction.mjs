@@ -14,7 +14,7 @@ export function editAngle(state,id,i,value) {
   if (settings.mirror && sideOf(id)) pose.angles[otherSide(id)][i]=v
 }
 
-export function mirrorChain(state,end) {
+function mirrorChain(state,end) {
   if (!state.settings.mirror) return
   for (const id of [chains[end].mid,chains[end].top]) state.pose.angles[otherSide(id)]=[...state.pose.angles[id]]
 }
@@ -102,7 +102,7 @@ export class Interaction {
       const fingers=e.state.camera.span<.58
       const ids = new Set([...mainJoints,selected])
       if (fingers) for (const id of Object.keys(joints)) {
-        if (joints[id].region.endsWith('手指')||id.startsWith('ball_')) ids.add(id)
+        if (joints[id].digit||id.startsWith('ball_')) ids.add(id)
       }
       const current=rig[selected]
       html+='<g class="fig-link">'+line(pos(selected),project(current.tip))+'</g>'
@@ -110,7 +110,7 @@ export class Interaction {
         const p=pos(id)
         if (!p.visible || p.x<-10 || p.x>w+10 || p.y<-10 || p.y>h+10) continue
         const tip=!!chains[id], pin=pose.pins[id], active=selected===id
-        const tiny=joints[id].region.endsWith('手指')
+        const tiny=!!joints[id].digit
         const r=active ? 6 : tip ? 5.4 : tiny?2.6:3.5
         this.marks.push({...p,id,r})
         const cls=active?'chosen':tip?'ik':'fk'
@@ -326,7 +326,7 @@ export class Interaction {
     const p=this.point(event)
     const item=this.closest(p) || this.pick(p)
     if (item) this.editor.select(item.id,item.part)
-    this.editor.action(item?'focus':'fit')
+    this.editor.action(item?.part?'focusPart':item?'focus':'fit')
   }
   dispose() {
     clearTimeout(this.wheelEnd)

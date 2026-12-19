@@ -51,6 +51,8 @@ main[data-active=figure]{width:100%;max-width:none;margin:0;padding:0}
 .fig-actions i,.fig-quick i{display:block;width:1px;height:19px;background:#dfe5e2;margin:0 5px}
 .fig-files{gap:8px}
 .fig-files .fig-primary{margin-left:5px}
+.fig-warning{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 16px 6px 20px;background:#fff6e4;color:#72481f;border-bottom:1px solid #eddbbb;font-size:12.5px;line-height:1.65}
+.fig-warning>div{text-wrap:balance}
 .fig-status{height:var(--foot);justify-content:space-between;flex:none;padding:0 20px;border-top:1px solid var(--edge);font-size:11.5px;color:var(--muted)}
 .fig-work{flex:1;display:flex;min-height:0;position:relative;overflow:hidden}
 .fig-dock{display:flex;flex-direction:column;flex:none;min-height:0;background:var(--surface)}
@@ -116,6 +118,8 @@ button.fig-study:not(:disabled):hover{background:#e3eee9;border-color:#68b49e}
 .fig-modes{top:16px;left:16px}
 .fig-camera{top:16px;right:16px}
 .fig-camera button:first-child{gap:7px;padding:5px 4px 5px 8px}
+.figure-host .fig-camera input[type=range]{width:clamp(92px,16cqw,144px);margin:0 6px;height:26px}
+.fig-lens{width:48px;text-align:center;color:#34514a;font-size:12px;white-space:nowrap}
 .fig-camera button:last-child{width:25px}
 .fig-camera button:last-child svg{width:14px}
 .fig-views{top:62px;right:16px;z-index:3;display:grid;grid-template-columns:repeat(2,1fr)}
@@ -126,6 +130,7 @@ button.fig-study:not(:disabled):hover{background:#e3eee9;border-color:#68b49e}
 .fig-anatomy{top:63px;left:16px;flex-direction:column;align-items:flex-start;padding:8px 12px;gap:5px;max-width:calc(100% - 32px);font-size:12px}
 .fig-part-actions{display:flex;align-items:center;gap:2px}
 .fig-part-actions [data-part]{width:133px;height:28px;font-size:12px;padding:2px 5px}
+.fig-anatomy [data-section]{width:100%;font-size:12px;height:28px;padding:2px 5px;color:#23675b}
 .fig-part-actions button.fig-icon-only{width:25px;height:26px}
 .fig-part{font-weight:500;color:#35564f;max-width:193px}
 .fig-part:empty{display:none}
@@ -137,7 +142,7 @@ button.fig-study:not(:disabled):hover{background:#e3eee9;border-color:#68b49e}
 .fig-note{font-weight:600;color:var(--teal);text-align:center}
 .fig-hint,.fig-metrics{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .figure-host.fig-full{position:fixed;inset:0;z-index:20;height:100dvh}
-.fig-full :is(.fig-actions,.fig-dock,.fig-status){display:none}
+.fig-full :is(.fig-actions,.fig-warning,.fig-dock,.fig-status){display:none}
 /* Inspector */
 .fig-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:0 10px;height:51px;flex:none;border-bottom:1px solid var(--edge)}
 .fig-tabs button,.fig-tabs button[aria-pressed=true]{position:relative;border-radius:0;font-size:14px;font-weight:600;border:0;background:transparent}
@@ -180,6 +185,26 @@ button.fig-study:not(:disabled):hover{background:#e3eee9;border-color:#68b49e}
 .fig-controls summary svg{color:#75847e}
 .fig-controls details:not([open]) summary svg{transform:rotate(-90deg)}
 .fig-fold{padding:0 19px 16px}
+.fig-controls [data-fold="source"]{background:#f4f9f7;border-top:0;border-bottom:1px solid var(--edge)}
+.fig-controls [data-fold="source"] summary{color:#1b6757;padding-bottom:10px}
+.fig-source{font-size:12px;color:#49625c;line-height:1.6}
+.fig-source a{color:var(--teal);text-underline-offset:3px}
+.fig-source code{font-size:11.5px;overflow-wrap:anywhere}
+.fig-controls .fig-source details{border:0}
+.fig-controls [data-fold="originals"] summary{padding:4px 0;font-weight:500}
+.fig-source-list{max-height:145px;overflow:auto;background:#fff;border-radius:6px;padding:0 8px}
+.fig-source-list>div{padding:5px 0;overflow-wrap:anywhere}
+.fig-source-list>div+div{border-top:1px solid var(--edge)}
+.fig-controls .fig-source p{margin:7px 0 0;color:#354a44}
+.fig-survey{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;color:#4d615c}
+.fig-survey :is(th,td){padding:5px 4px;text-align:right;border-bottom:1px solid var(--edge)}
+.fig-survey th:first-child{text-align:left;padding-left:0}
+.fig-survey th[scope=row]{font-weight:400}
+.fig-survey :is(th,td):nth-child(2){background:#edf7f4;color:#095c4d;font-weight:600}
+.fig-controls [data-fold="survey"] a{color:var(--teal);text-underline-offset:2px}
+.fig-controls [data-fold="checkDims"]{margin-top:14px;border-bottom:0!important}
+.fig-controls [data-fold="checkDims"] summary{font-weight:500;font-size:12px;padding:12px 0 4px;color:#1b6757}
+.fig-controls [data-fold="checkDims"][open] summary{padding-bottom:12px}
 .fig-fold>:first-child:is(.fig-slider,.fig-setting){margin-top:0;padding-top:0}
 .fig-inline-actions,.fig-pin-list,.fig-hand-options,.fig-body-presets,.fig-segments,.fig-light-options{display:flex;align-items:center;gap:6px}
 .fig-inline-actions{margin-top:10px}
@@ -238,8 +263,6 @@ button.fig-study:not(:disabled):hover{background:#e3eee9;border-color:#68b49e}
   .fig-actions :is(.fig-left-actions,.fig-files) button:not(.fig-primary){width:31px;height:31px;padding:0}
   .fig-glass button{padding:5px 8px}
   .fig-camera{right:10px}
-  .fig-camera button:first-child span{font-size:0}
-  .fig-camera button:first-child{gap:0;padding:4px 5px}
   .fig-modes{left:10px}
   .fig-status{padding:0 12px}
 }
@@ -255,6 +278,7 @@ button.fig-study:not(:disabled):hover{background:#e3eee9;border-color:#68b49e}
   .fig-work{flex-direction:column}
   .fig-inspector{height:39%;width:100%;border-left:none;border-top:1px solid var(--edge)}
   .fig-actions{padding:0 8px}
+  .fig-warning{padding:5px 6px 5px 12px;gap:4px;font-size:12px;line-height:1.5;max-height:20dvh;overflow:auto;align-items:flex-start}
   .fig-actions i{margin:0 2px}
   .fig-actions .fig-primary{padding:5px 10px;margin:0}
   .fig-left-actions,.fig-files{gap:2px}
@@ -277,15 +301,32 @@ button.fig-study:not(:disabled):hover{background:#e3eee9;border-color:#68b49e}
   .fig-toast{top:9px}
   .fig-poses{gap:8px}
 }
-@media(max-width:390px){
+@media(max-width:455px){
   header.toolbox strong{font-size:14px}
   #tools button{padding:0 5px;font-size:12px}
   .fig-actions .fig-primary svg,.fig-actions i{display:none}
-  .fig-actions :is(.fig-left-actions,.fig-files) button:not(.fig-primary){width:28px}
+  .fig-actions :is(.fig-left-actions,.fig-files) button:not(.fig-primary){width:clamp(23px,7vw,31px)}
+  .fig-actions button.fig-primary{padding-inline:6px}
+}
+@media(max-width:350px){
+  .fig-actions{padding-inline:4px}
+  .fig-actions .fig-primary{font-size:12px}
+  .fig-actions :is(.fig-left-actions,.fig-files){gap:1px}
 }
 @container (max-width:610px){
+  .fig-camera button:first-child{gap:0;padding:4px}
+  .fig-camera button:first-child svg,.fig-lens{display:none}
+  .figure-host .fig-camera input[type=range]{width:clamp(56px,18cqw,100px);margin:0 3px}
+  .fig-modes button{padding-inline:6px}
   .fig-anatomy{position:static;flex:none;flex-direction:row;align-items:center;justify-content:space-between;max-width:none;min-height:41px;border-radius:0;border:0;border-top:1px solid var(--edge);padding:5px 10px}
+  .fig-anatomy [data-section]{flex:1;max-width:130px;min-width:0}
+  .fig-anatomy:has([data-section]:not([hidden])) .fig-part{display:none}
   .fig-anatomy .fig-opacity{display:none}
   .fig-part{font-size:11px;text-align:right}
   .fig-part-actions [data-part]{width:122px}
+}
+@container (max-width:345px){
+  .fig-modes button{padding-inline:3px}
+  .fig-modes{left:4px}
+  .fig-camera{right:4px}
 }

@@ -1,5 +1,5 @@
 import {Box3, Triangle, Vector3} from 'three'
-import {joints, sides} from './joints.mjs'
+import {isHand, sides} from './joints.mjs'
 
 // Sample the posed surface, including curled fingers. The other arm and the
 // same arm are both excluded so a fist or clasped hands can stay intact.
@@ -11,7 +11,7 @@ export class HandContacts {
     const body=new Uint8Array(data.count)
     for (const [i,j] of names.entries()) {
       const id=data.bones[j][0]
-      if (id.startsWith('hand_') || joints[id].region.endsWith('手指')) {
+      if (isHand(id)) {
         this.samples[id.at(-1)].push(i)
       } else if (!/arm_|^clavicle_/.test(id)) body[i]=1
     }

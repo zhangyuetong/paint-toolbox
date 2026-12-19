@@ -2,6 +2,21 @@ import {OrthographicCamera, PerspectiveCamera, Vector3} from 'three'
 import {clamp} from './joints.mjs'
 
 const rad = Math.PI/180
+export const focalRange=[18,180]
+const [wide,long]=focalRange
+
+// At fixed framing, foreshortening varies with reciprocal focal length.
+// Zero switches projection without forgetting the previous lens.
+export function perspective(view) {
+  if (view.ortho) return 0
+  return Math.round(1+99*(long/view.focal-1)/(long/wide-1))
+}
+
+export function setPerspective(view,strength) {
+  view.ortho=strength===0
+  if (!view.ortho) view.focal=long/(1+(strength-1)/99*(long/wide-1))
+}
+
 export function direction(azimuth,elevation) {
   const a = azimuth*rad, e = elevation*rad
   return new Vector3(Math.sin(a)*Math.cos(e),Math.sin(e),Math.cos(a)*Math.cos(e))

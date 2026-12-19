@@ -5,6 +5,7 @@ import {
   WebGLRenderer, WebGLRenderTarget
 } from 'three'
 import {CameraRig, direction} from './camera.mjs'
+import {bodyOpacity} from './atlas.mjs'
 import {quadVertex, composite, filterShadows, floorVertex, floorFragment} from './shaders.mjs'
 
 export const lighting = {
@@ -19,7 +20,7 @@ export const layers = {body:'体表', muscle:'肌肉', bone:'骨骼', overlay:'�
 export function newLook() {
   return {
     ...lighting['柔光'], follow:true, shadow:true, grid:true, color:'#e5d3ba', background:'#c4cecf',
-    finish:'clay', layer:'body', outline:0, shell:22, muscleOpacity:65, highlight:true, solo:''
+    finish:'clay', layer:'body', section:'all', outline:0, shell:22, muscleOpacity:65, highlight:true, solo:''
   }
 }
 
@@ -126,11 +127,11 @@ export class StudioRenderer {
     const cast = layer === 'body'
     const ink = look.finish === 'ink', flat = look.finish === 'flat', normal = look.finish === 'normal'
     clay.color.set(look.color)
-    body.visible = cast || (layer==='overlay' && !look.solo && look.shell>0)
+    body.visible = cast || bodyOpacity(look)>0
     body.material = cast ? flat || ink ? this.flat : normal ? this.normal : clay : this.shell
     body.renderOrder = cast ? 0 : 4
     body.castShadow = cast
-    this.shell.opacity = look.shell/100
+    this.shell.opacity = bodyOpacity(look)
     this.atlas?.show(state)
     key.castShadow = !flat && !normal && !ink && look.key>0
     shadow.visible = !transparent && !clean && look.shadow && !ink && !flat && !normal && look.elevation>0

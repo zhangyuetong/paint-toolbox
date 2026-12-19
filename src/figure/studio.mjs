@@ -1,24 +1,35 @@
-import {Atlas} from './atlas.mjs'
-import {newCamera} from './camera.mjs'
+import {Atlas,needsAtlas} from './atlas.mjs'
+import {unitFor} from './muscle-unit.mjs'
+import {sections} from './atlas-guide.mjs'
+import {newCamera,setPerspective} from './camera.mjs'
 import {HandContacts} from './contact.mjs'
-import {bodyObject, download, renderPNG, sceneFile} from './export.mjs'
+import {download, modelFile, renderPNG, sceneFile} from './export.mjs'
 import {icon} from './icons.mjs'
 import {Interaction, editAngle, wrap} from './interaction.mjs'
 import {displayValue, lookControls, poseControls, refreshInputs, shapeControls} from './inspector.mjs'
-import {chains, clamp, joints, limitPose, mirrorPose, otherSide, setHand, sideOf, sides} from './joints.mjs'
+import {chains, clamp, isHand, joints, limitPose, mirrorPose, otherSide, setHand, sideOf, sides} from './joints.mjs'
 import {action as button, dialogFrame, exportForm, help, layout} from './layout.mjs'
 import {settle} from './mechanics.mjs'
+import {Measurements} from './measure.mjs'
 import {FigureModel} from './model.mjs'
 import {loadPack} from './pack.mjs'
 import {plantFeet, studies} from './poses.mjs'
-import {lighting, newLook, StudioRenderer} from './renderer.mjs'
+import {layers, lighting, newLook, StudioRenderer} from './renderer.mjs'
 import {newShape} from './shape.mjs'
+import {statureShape} from './stature.mjs'
 import {History, maxFileSize, newState, recall, remember, savedPoses, storePoses, validate} from './state.mjs'
 
 export const loadBody=()=>loadPack('body')
 const tabs={pose:poseControls,shape:shapeControls,look:lookControls}
 const views={front:[0,0],back:[180,0],left:[90,0],right:[-90,0],top:[0,89.9],bottom:[0,-89.9]}
 const feet=['foot_l','foot_r']
+const poseSettings=['ground','limits','shoulders','flex']
+
+function sameFigure(a,b) {
+  return poseSettings.every(key=>a.settings[key]===b.settings[key]) &&
+    JSON.stringify(a.shape)===JSON.stringify(b.shape) &&
+    JSON.stringify(a.pose)===JSON.stringify(b.pose)
+}
 
 export function start(root,data) {
   if (!window.WebGL2RenderingContext) throw Error('需要支持 WebGL 2 的浏览器，请开启硬件加速。')
@@ -98,11 +109,7 @@ class Studio {
     const study=studies[index]
     this.state.pose=study.make()
     this.state.settings.ground=true
-    this.updateModel()
-    if (study.plant) {
-      plantFeet(this.model,this.state)
-      this.updateAtlas()
-    }
+    this.updateModel(false,study.plant)
     if (!this.$('[data-hold]').checked) {
       const [azimuth,elevation]=study.view
       Object.assign(this.state.camera,{azimuth,elevation,roll:0})
@@ -112,35 +119,39 @@ class Studio {
     this.root.classList.remove('library-open')
   }
 
-  updateModel() {
+  updateModel(draft=false,plant=false) {
     const resized=this.fitted && this.model.shapeKey!==JSON.stringify(this.state.shape)
     this.model.update(this.state)
-    this.updateAtlas()
+    if (plant) plantFeet(this.model,this.state)
+    this.updateAtlas(draft)
     if (resized || (this.state.look.solo && this.fitted)) this.fit()
     this.deform=false
   }
-  updateAtlas() {
-    if (this.state.look.layer==='body') return
+  updateAtlas(draft=false) {
+    // A body-only drag defers the entire atlas pass until release.
+    this.preview=draft && needsAtlas(this.state)
+    if (this.stage.atlas) return this.stage.atlas.update(this.model,this.state,draft)
+    if (!needsAtlas(this.state,draft)) return
     if (import.meta.surfaceOnly) {
       const {look}=this.state
       const zoomed=!!look.solo
       look.layer='body'
       look.solo=''
       if (zoomed) this.fit()
-      } else if (this.stage.atlas) {
-        this.stage.atlas.update(this.model,this.state)
-      } else if (!this.loading) {
+    } else if (!this.loading) {
       this.toast('正在载入本地解剖图层…')
       this.loading=loadPack('anatomy').then(data=>{
         if (this.aborter.signal.aborted) return
         this.stage.addAtlas(new Atlas(data))
-        this.updateAtlas()
-        if (this.state.look.solo) this.select(this.stage.atlas.selection.joint,this.stage.atlas.selection)
+        this.updateAtlas(this.preview)
+        const part=this.restorePart()
+        if (part) this.select(part.joint,part)
         this.toast('')
         this.request()
       }).catch(error=>{
         if (this.aborter.signal.aborted) return
         this.state.look.layer='body'
+        this.state.settings.coupling=false
         this.state.look.solo=''
         this.toast('解剖图层读取失败，已保留体表。请检查 anatomy.js。')
         console.error(error)
@@ -163,7 +174,7 @@ class Studio {
   }
   draw() {
     this.frame=null
-    if (this.deform) this.updateModel()
+    if (this.deform) this.updateModel(this.draft)
     const {camera}=this.state
     camera.target=camera.target.map(v=>clamp(v,-100,100))
     this.stage.draw(this.state,{draft:this.draft})
@@ -179,6 +190,8 @@ class Studio {
   }
   commit() {
     if (this.deform) this.updateModel()
+    else if (this.preview) this.updateAtlas()
+    this.preview=false
     if (this.history.commit(this.state)) this.persist()
     if (this.released) {
       this.released=false
@@ -193,11 +206,14 @@ class Studio {
     this.commit()
   }
   restore(state) {
+    const reuse=!this.deform && sameFigure(this.state,state)
     this.state=state
     this.fitted=false
     this.clearPart()
-    this.updateModel()
-    if (state.look.solo && this.stage.atlas) this.selected=this.stage.atlas.selection.joint
+    if (reuse) this.updateAtlas()
+    else this.updateModel()
+    const part=this.restorePart()
+    if (part) this.selected=part.joint
     this.panel()
     this.persist()
     this.request()
@@ -224,13 +240,31 @@ class Studio {
     this.sync()
   }
 
+  measureShape() {
+    const table=this.controls.querySelector('[data-fold="survey"][open]')
+    if (!table) return
+    const key=JSON.stringify(this.state.shape)
+    if (table.dataset.shape===key) return
+    if (this.measured?.key!==key) {
+      this.tape??=new Measurements(this.model.data)
+      const value=this.tape.measure(this.state.shape)
+      this.measured={key,value}
+    }
+    for (const cell of table.querySelectorAll('[data-measure]')) {
+      const value=this.measured.value[cell.dataset.measure]
+      cell.textContent=Number.isFinite(value)?value.toFixed(1):'—'
+    }
+    table.dataset.shape=key
+  }
+
   sync() {
     const {settings,look,camera,pose}=this.state
     const anatomical=look.layer!=='body'
     const $=this.$
     this.$('[data-do="undo"]').disabled=!this.history.past.length
     this.$('[data-do="redo"]').disabled=!this.history.future.length
-    $('[data-do="projection"] span').textContent=camera.ortho?'正交':'透视 · '+Math.round(camera.focal)+' mm'
+    $('[data-do="projection"] span').textContent=camera.ortho?'正交':'透视'
+    $('.fig-lens').textContent=camera.ortho?'无透视':Math.round(camera.focal)+' mm'
     const preset=this.preset?.angles===JSON.stringify(pose.angles) ? this.preset.index : -1
     const active={
       tab:this.tab,layer:look.layer,side:this.sculptSide,handSide:this.handSide,
@@ -248,10 +282,16 @@ class Studio {
       else if (key==='isolate') on=!!look.solo
       else if (key==='favorite') on=this.filter==='saved'
       else if (key==='body') on=JSON.stringify(newShape(arg))===JSON.stringify(this.state.shape)
+      else if (key==='stature') {
+        const shape=statureShape(+arg,this.state.shape.height,this.estimateKg)
+        b.disabled=!shape
+        on=!!shape && JSON.stringify(shape)===JSON.stringify(this.state.shape)
+      }
       else if (key==='light') on=Object.entries(lighting[arg]).every(([k,v])=>look[k]===v)
       if (on!==undefined && b.getAttribute('aria-pressed')!==String(on)) b.setAttribute('aria-pressed',String(on))
     }
     refreshInputs(this.root,this.state)
+    if (this.tab==='shape' && !this.draft) this.measureShape()
     const note=$('.fig-note')
     const n=Object.keys(pose.pins).length
     const {balance,pinError,geometry}=this.model
@@ -269,7 +309,8 @@ class Studio {
     note.textContent=messages.join(' · ')
     note.hidden=!messages.length
     if (!import.meta.surfaceOnly) {
-      $('.fig-attribution').hidden=$('.fig-anatomy').hidden=!anatomical
+      $('.fig-anatomy').hidden=!anatomical
+      $('.fig-attribution').hidden=!needsAtlas(this.state)
       if (anatomical) this.syncAnatomy()
     }
     const hint=this.interaction.drag?.id
@@ -282,7 +323,7 @@ class Studio {
   }
 
   syncAnatomy() {
-    const {atlas}=this.stage, {look,settings}=this.state
+    const {atlas}=this.stage, {look}=this.state
     const menu=this.$('[data-part]'), part=atlas?.selection
     if (atlas && menu.dataset.layer!==look.layer) {
       menu.dataset.layer=look.layer
@@ -296,16 +337,29 @@ class Studio {
       }
     }
     menu.value=part?.title??''
+    const section=this.$('[data-section]')
+    section.value=look.section
+    section.hidden=look.layer==='bone'||!!look.solo
+    section.disabled=!atlas
     this.$('[data-do="focusPart"]').disabled=!part
-    this.$('[data-do="isolate"]').disabled=!part
+    const isolate=this.$('[data-do="isolate"]')
+    isolate.disabled=!part
+    isolate.title=look.solo?'退出单独显示 (Esc)':'单独显示选中部位'
+    isolate.setAttribute('aria-label',isolate.title)
     this.$('.fig-opacity').hidden=look.layer!=='overlay'||!!look.solo
     const info=[]
     if (part) {
       if (look.solo) info.push('单独显示')
-      if (!part.id) info.push('简化示意')
-      if (part.activity) {
-        const response=this.model.active[part.side][part.activity]*settings.flex
-        info.push('响应 '+Math.round(response)+'%')
+      const group=atlas.activeParts(part)
+      if (group.length) {
+        const rows=group.map(p=>unitFor(this.model.units,p))
+        const range=rows.map(u=>Math.round(100*u.response))
+        const min=Math.min(...range),max=Math.max(...range)
+        info.push('响应 '+(min===max?min:min+'–'+max)+'%')
+        const list=this.$('[data-units]')
+        if (list) list.innerHTML=rows.map((u,i)=>`<div><code>${group[i].id}</code>　路径长比 ${u.pathRatio.toFixed(2)}
+          <br>纤维长比 ${u.fibre.toFixed(2)}
+          <br>主动张力 ${u.active.toFixed(2)}　被动张力 ${u.passive.toFixed(2)}</div>`).join('')
       }
     }
     this.$('.fig-part').textContent=info.join(' · ')
@@ -315,7 +369,7 @@ class Studio {
     this.selected=id
     const {atlas}=this.stage, {look}=this.state
     if (atlas) atlas.selection=part || atlas.find(look.solo)
-    const hand=/hand|手指/.test(id+joints[id].region)
+    const hand=isHand(id)
     if (hand) this.handSide=sideOf(id)
     this.panel('pose')
     if (hand) this.$('[data-fold="hands"]').open=true
@@ -326,13 +380,27 @@ class Studio {
     if (this.stage.atlas) this.stage.atlas.selection=null
   }
 
+  restorePart() {
+    const {look}=this.state,{atlas}=this.stage
+    if (!atlas || look.layer==='body') return
+    const {target}=sections[look.section]
+    if (!look.solo && target && look.layer!=='bone') atlas.selection=atlas.find('左'+target)
+    if (atlas.selection?.soft && !atlas.selection.joint) atlas.ensureMuscles()
+    return atlas.selection
+  }
+
   choosePart(title) {
     const {atlas}=this.stage
     const {look}=this.state
     const part=atlas.find(title)
-    if (look.solo) this.change(()=>{
-      look.solo=title
-      this.fit()
+    if (part?.soft && !part.joint) atlas.ensureMuscles()
+    const hidden=part && sections[look.section].hide.includes(part.label)
+    if (look.solo || hidden) this.change(()=>{
+      if (hidden) look.section='all'
+      if (look.solo) {
+        look.solo=title
+        this.fit()
+      }
     })
     if (part) this.select(part.joint,part)
     else {
@@ -340,6 +408,15 @@ class Studio {
       this.panel()
       this.request()
     }
+  }
+
+  chooseSection(key) {
+    const {atlas}=this.stage
+    const {target}=sections[key]
+    this.change(()=>{this.state.look.section=key})
+    const side=atlas.selection?.side==='r'?'右':'左'
+    if (target) this.choosePart(side+target)
+    else this.choosePart('')
   }
 
   edit(input,commit) {
@@ -354,9 +431,12 @@ class Studio {
     const value=isNumber ? clamp(input.valueAsNumber,+input.min,+input.max) :
       input.type==='checkbox'?input.checked:input.value
     if (commit && isNumber) input.value=value
+    if (commit && isNumber && displayValue(this.state,key)===value) return this.commit()
     this.begin()
     const {pose,settings,shape}=this.state
-    if (group==='pose') {
+    if (key==='perspective') {
+      setPerspective(this.state.camera,value)
+    } else if (group==='pose') {
       this.releaseChain(joint)
       editAngle(this.state,joint,+axis,value)
     } else if (group==='pin') {
@@ -372,10 +452,12 @@ class Studio {
         if (Object.hasOwn(shape,right)) shape[right]=value
       }
     }
+    if (this.fitted && ['perspective','camera.ortho','camera.focal'].includes(key)) this.fit()
     const deform=['pose','shape','root','pin'].includes(group)||
-      ['settings.ground','settings.limits','settings.shoulders','settings.flex'].includes(key)
-    this.deform ||= deform
+      (group==='settings' && poseSettings.includes(id))
     if (commit) {
+      if (key==='settings.coupling') this.updateAtlas()
+      this.deform ||= deform
       this.commit()
       if (key==='settings.limits') this.panel()
     } else this.request(deform,true)
@@ -399,7 +481,7 @@ class Studio {
     const id=this.selected
     camera.target=b.pos.clone().lerp(b.tip,.35).toArray()
     camera.span=id==='head'?.44 : id.startsWith('hand')?.46 :
-      joints[id].region.endsWith('手指')?.21 : Math.max(.45,b.length*2.3)
+      joints[id].digit ? .21 : Math.max(.45,b.length*2.3)
     this.fitted=false
   }
 
@@ -422,11 +504,12 @@ class Studio {
       }
       case 'views': this.$('.fig-views').hidden=!this.$('.fig-views').hidden;return
       case 'help': return this.modal('使用说明',help)
+      case 'dismissNotice': this.$('.fig-warning').hidden=true;return
       case 'open': return this.$('[data-file]').click()
       case 'save':
         this.flush()
         return download(sceneFile(this.state),'人体参考.json')
-      case 'export': return this.exportDialog()
+      case 'export': case 'model': return this.exportDialog(key==='model'?'glb':'png')
       case 'close': return this.dialog.close()
       case 'filter': return this.filterLibrary(arg)
       case 'favorite': return this.filterLibrary(this.filter==='saved'?'all':'saved')
@@ -485,6 +568,10 @@ class Studio {
           break
         }
         case 'unlock': pose.pins={};this.deform=true;break
+        case 'stature':
+          this.state.shape=statureShape(+arg,this.state.shape.height,this.estimateKg)
+          this.updateModel()
+          break
         case 'body': case 'resetShape':
           this.state.shape=newShape(key==='body'?arg:'均衡')
           this.updateModel()
@@ -509,6 +596,7 @@ class Studio {
           look.layer=arg
           this.clearPart()
           this.updateAtlas()
+          if (this.restorePart()) this.selected=at.selection.joint
           break
         case 'isolate':
           look.solo=look.solo?'':at.selection.title
@@ -520,7 +608,10 @@ class Studio {
           break
         case 'fit': this.fit();break
         case 'focus': this.focus();break
-        case 'projection': camera.ortho=!camera.ortho;break
+        case 'projection':
+          camera.ortho=!camera.ortho
+          if (this.fitted) this.fit()
+          break
         case 'resetCamera': this.state.camera=newCamera();this.fit();break
         case 'view': {
           const [azimuth,elevation]=views[arg]
@@ -530,7 +621,7 @@ class Studio {
           break
         }
       }
-    },['resetPose','study','recall','flip','pin','feet','unlock','resetJoint','layer','resetLook'].includes(key))
+    },['resetPose','study','recall','flip','pin','feet','unlock','resetJoint','layer','isolate','resetLook'].includes(key))
   }
 
   filterLibrary(which) {
@@ -598,15 +689,22 @@ class Studio {
     }
     dialog.showModal()
   }
-  exportDialog() {
+  exportDialog(initial) {
     this.flush()
-    const anatomy=this.state.look.layer!=='body'
-    this.modal('导出参考',exportForm,'导出',async data=>{
+    if (this.preview) this.updateAtlas()
+    const anatomy=needsAtlas(this.state)
+    const {look}=this.state
+    const scope=look.solo||layers[look.layer]
+    this.modal('导出参考',exportForm,'下载',async data=>{
       const format=data.get('format')
-      if (format==='obj') return download(bodyObject(this.model.geometry),'人体参考.obj')
       if (this.loading) await this.loading
       if (this.aborter.signal.aborted) return
       if (anatomy && !this.stage.atlas) throw Error('解剖图层尚未载入。请关闭窗口并重新选择图层。')
+      if (format==='obj' || format==='glb') {
+        const blob=await modelFile(this.stage,this.state,format)
+        if (!this.aborter.signal.aborted) download(blob,'人体参考-'+scope+'.'+format)
+        return
+      }
       const png=await renderPNG(this.stage,this.state,{
         size:Number(data.get('size')),sheet:format==='sheet',transparent:data.has('transparent')
       })
@@ -633,10 +731,16 @@ class Studio {
       }
     }
     const format=this.$('[name=format]')
+    const section=look.section!=='all' && !look.solo && ['muscle','overlay'].includes(look.layer)
+    this.$('[data-model-scope]').textContent='下载范围 · '+scope+(section?' · '+sections[look.section].name:'')
+    format.value=initial
     format.onchange=()=>{
-      this.$('.fig-png-options').hidden=format.value==='obj'
-      this.$('.fig-obj-note').hidden=format.value!=='obj'
+      const model=['glb','obj'].includes(format.value)
+      this.$('.fig-png-options').hidden=model
+      this.$('.fig-model-options').hidden=!model
+      this.$('dialog h2').textContent=model?'下载模型':'导出图片'
     }
+    format.onchange()
   }
   async open(file) {
     if (!file) return
@@ -656,17 +760,26 @@ class Studio {
   connect() {
     const {root,aborter}=this
     const listen=(node,type,fn)=>node.addEventListener(type,fn,{signal:aborter.signal})
+    this.controls.addEventListener('toggle',({target})=>{
+      if (target.dataset.fold==='survey' && target.open) this.measureShape()
+    },{capture:true,signal:aborter.signal})
     listen(root,'click',event=>{
       const b=event.target.closest('[data-do]')
       if (!event.target.closest('.fig-camera,.fig-views')) this.$('.fig-views').hidden=true
       if (b) this.action(b.dataset.do,b.dataset.arg)
     })
     listen(root,'input',({target})=>{
+      if (target.hasAttribute('data-mass')) {
+        this.estimateKg=target.value || target.validity.badInput ? target.valueAsNumber : null
+        this.sync()
+        return
+      }
       if (target.dataset.key && target.type!=='checkbox' && target.tagName!=='SELECT') this.edit(target,false)
     })
     listen(root,'change',({target})=>{
       if (target.dataset.key) this.edit(target,true)
       if (target.hasAttribute('data-part')) this.choosePart(target.value)
+      if (target.hasAttribute('data-section')) this.chooseSection(target.value)
       if (target.hasAttribute('data-joints')) this.select(target.value)
       if (target.hasAttribute('data-file')) {
         this.open(target.files[0])
@@ -675,6 +788,13 @@ class Studio {
     })
     listen(root,'dblclick',({target})=>{
       if (target.type==='range') {
+        if (target.dataset.key==='perspective') {
+          return this.change(()=>{
+            const {ortho,focal}=this.defaults.camera
+            Object.assign(this.state.camera,{ortho,focal})
+            if (this.fitted) this.fit()
+          })
+        }
         target.value=displayValue(this.defaults,target.dataset.key)
         this.edit(target,true)
       }
@@ -708,9 +828,10 @@ class Studio {
       const action=ctrl?({s:'save',z:e.shiftKey?'redo':'undo',y:'redo',o:'open'})[key]:
         ({f:'fit',m:'flip','.':'focus','?':'help',tab:'expand',h:'toggle',x:'toggle',g:'toggle'})[key]
       if (key==='escape') {
-        this.root.classList.remove('library-open')
-        this.$('.fig-views').hidden=true
-        if (this.root.classList.contains('fig-full')) this.action('expand')
+        if (!this.$('.fig-views').hidden) this.$('.fig-views').hidden=true
+        else if (this.root.classList.contains('library-open')) this.root.classList.remove('library-open')
+        else if (this.root.classList.contains('fig-full')) this.action('expand')
+        else if (this.state.look.solo && this.stage.atlas) this.action('isolate')
       }
       if (action && !e.altKey && !(key==='tab' && (e.shiftKey || e.target.tagName!=='CANVAS'))) {
         e.preventDefault()
@@ -729,6 +850,7 @@ class Studio {
     this.persist()
     this.observer.disconnect()
     this.interaction.dispose()
+    this.tape?.dispose()
     this.stage.dispose()
     this.model.dispose()
     clearTimeout(this.toastTimer)

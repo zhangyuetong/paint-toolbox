@@ -7,11 +7,13 @@ export const sideSign = name => sideOf(name) === 'r' ? -1 : 1
 export const otherSide = name => name.replace(/_[lr]$/, sideOf(name) === 'l' ? '_r' : '_l')
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 export const joints = {}
-const axis = (label, from, to) => ({label, from, to})
-
-function center(id, title, pitch, yaw, lean) {
-  joints[id] = {title, region:'躯干与头颈', axes:[
-    axis('前后倾', ...pitch), axis('左右转', -yaw, yaw), axis('侧倾', -lean, lean)
+export const isHand=id=>id.startsWith('hand_') || !!joints[id].digit
+// Component, sign and Euler order describe the same motion in the
+// inspector, FK, inverse control mapping and load calculations.
+const axis=(label,from,to,component,sign=1)=>({label,from,to,component,sign})
+function center(id,title,pitch,yaw,lean) {
+  joints[id]={title,region:'躯干与头颈',order:'YXZ',axes:[
+    axis('前后倾',...pitch,'x'), axis('左右转',-yaw,yaw,'y'), axis('侧倾',-lean,lean,'z',-1)
   ]}
 }
 center('pelvis', '骨盆', [-180,180], 180, 180)
@@ -24,28 +26,32 @@ center('head', '头部', [-48,48], 52, 35)
 export const chains = {}
 for (const s of sides) {
   const prefix = s === 'l' ? '左' : '右'
-  function add(id, title, region, ...axes) {
-    joints[id+'_'+s] = {title:prefix+title, region:prefix+region, axes}
+  const sign=s==='l'?1:-1
+  function add(id,title,region,order,...axes) {
+    joints[id+'_'+s]={title:prefix+title,region:prefix+region,order,axes}
   }
-  add('clavicle','锁骨','上肢',axis('耸肩',-16,32),axis('前伸',-22,33))
-  add('upperarm','肩关节','上肢',axis('前举',-72,180),axis('外展',-42,180),axis('外旋',-115,125))
-  add('lowerarm','肘关节','上肢',axis('屈肘',0,149),axis('前臂旋转',-110,110))
-  add('hand','腕关节','上肢',axis('掌屈',-74,82),axis('桡偏',-42,32))
-  add('thigh','髋关节','下肢',axis('前屈',-42,145),axis('外展',-36,95),axis('外旋',-58,82))
-  add('calf','膝关节','下肢',axis('屈膝',0,152),axis('小腿外旋',-24,28))
-  add('foot','踝关节','下肢',axis('绷脚',-42,67),axis('足内翻',-25,38),axis('脚尖外转',-35,42))
-  add('ball','脚趾','下肢',axis('趾屈',-68,38))
-  for (const [index, finger] of fingers.entries()) {
-    const name = ['拇指','食指','中指','无名指','小指'][index]
-    const base = finger === 'thumb'
-    add(finger+'_01',name+' · 根','手指',axis(base?'对掌':'弯曲',-26,base?68:92), axis('侧摆',-30,30))
-    add(finger+'_02',name+' · 中','手指',axis('弯曲',-12,base?65:108))
-    add(finger+'_03',name+' · 末','手指',axis('弯曲',-16,base?78:82))
+  add('clavicle','锁骨','上肢','YXZ',axis('耸肩',-16,32,'z',sign),axis('前伸',-22,33,'y',-sign))
+  add('upperarm','肩关节','上肢','XZY',axis('前举',-72,180,'x',-1),axis('外展',-42,180,'z',sign),axis('外旋',-115,125,'y',sign))
+  add('lowerarm','肘关节','上肢','XZY',axis('屈肘',0,149,'x',-1),axis('旋前 − / 旋后 +',-110,110,'y',sign))
+  add('hand','腕关节','上肢','YXZ',axis('掌屈',-74,82,'z',-sign),axis('桡偏',-42,32,'x',-1))
+  add('thigh','髋关节','下肢','XZY',axis('前屈',-42,145,'x',-1),axis('外展',-36,95,'z',sign),axis('外旋',-58,82,'y',sign))
+  add('calf','膝关节','下肢','XZY',axis('屈膝',0,152,'x'),axis('小腿外旋',-24,28,'y',sign))
+  add('foot','踝关节','下肢','YXZ',axis('绷脚',-42,67,'x'),axis('内翻 − / 外翻 +',-25,38,'z',sign),axis('脚尖外转',-35,42,'y',sign))
+  add('ball','脚趾','下肢','XYZ',axis('趾屈',-68,38,'x'))
+  for (const [index,finger] of fingers.entries()) {
+    const name=['拇指','食指','中指','无名指','小指'][index]
+    const thumb=finger==='thumb'
+    const bend=(label,min,max)=>thumb?axis(label,min,max,'x'):axis(label,min,max,'z',-sign)
+    const spread=thumb?axis('侧摆',-30,30,'z',sign):axis('侧摆',-30,30,'x',-1)
+    add(finger+'_01',name+(thumb?' · 腕掌':' · 根'),'手指','XYZ',bend(thumb?'对掌':'弯曲',-26,thumb?68:92),spread)
+    add(finger+'_02',name+(thumb?' · 掌指':' · 中'),'手指','XYZ',bend('弯曲',-12,thumb?65:108))
+    add(finger+'_03',name+(thumb?' · 指间':' · 末'),'手指','XYZ',bend('弯曲',-16,thumb?78:82))
+    for (let n=1;n<=3;n++) joints[finger+'_0'+n+'_'+s].digit=index+1
   }
   for (const arm of [true,false]) {
     const [top, mid, end] = (arm ? ['upperarm','lowerarm','hand'] : ['thigh','calf','foot'])
       .map(id => id+'_'+s)
-    chains[end] = {top, mid, end, arm, sign:s==='l'?1:-1}
+    chains[end] = {top, mid, end, arm, sign}
   }
 }
 
@@ -85,11 +91,11 @@ export function mirrorPose(pose) {
 
 // Each finger row holds the three flexion angles followed by the spread.
 export const handPoses = {
-  '放松':[[10,19,2,15],[14,16,9,2],[18,21,11,0],[21,26,14,-3],[25,30,16,-7]],
-  '张开':[[1,6,0,22],[0,0,0,14],[0,0,0,2],[0,0,0,-7],[-2,0,0,-19]],
-  '握拳':[[23,37,42,0],[64,93,49,-5],[70,96,48,0],[70,94,46,1],[71,87,45,4]],
-  '指向':[[26,43,35,2],[0,0,0,3],[70,96,48,0],[70,94,46,1],[71,87,45,4]],
-  '捏合':[[14,22,49,1],[43,53,36,1],[27,48,24,-2],[32,59,22,-6],[35,62,25,-10]]
+  '放松':[[1,10,3,10],[14,16,9,2],[18,21,11,0],[21,26,14,-3],[25,30,16,-7]],
+  '张开':[[-18,4,0,18],[0,0,0,14],[0,0,0,2],[0,0,0,-7],[-2,0,0,-19]],
+  '握拳':[[9,23,36,-8],[62,81,59,-3],[67,72,63,0],[66,78,63,1],[66,78,58,4]],
+  '指向':[[12,25,33,-8],[0,0,0,3],[64,72,62,0],[64,78,60,1],[66,75,55,4]],
+  '捏合':[[5,14,35,-4],[43,53,36,1],[27,48,24,-2],[32,59,22,-6],[35,62,25,-10]]
 }
 export function setHand(pose, side, preset) {
   for (const [i, [a,b,c,spread]] of handPoses[preset].entries()) {

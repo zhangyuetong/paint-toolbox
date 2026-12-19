@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>肌肉形变 · 证据与模型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f3ee;color:#193735;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1090px;width:94%;margin:32px auto 76px}header,section,footer{padding:26px 32px}header{background:#153e3c;color:white;border-radius:12px 12px 0 0}
+header p{color:#dbebe6}h1,h2,h3,p{margin:0 0 9px}h1{font-size:clamp(25px,4vw,34px);letter-spacing:.025em}h2{font-size:22px}h3{font-size:17px}
+p,.muted{color:#47605c}section{background:#fffefa;border-bottom:1px solid #d4ddd7}small,footer{font-size:14px}a{color:#12675f;text-underline-offset:4px}
+a:hover{color:#a14320}strong,output{color:#126b63}em{font:600 14px system-ui;color:#bc582f;letter-spacing:.08em;margin-right:10px}
+.layout{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin:14px 0;align-items:center}
+.diagram{background:#f1f5f2;border-radius:10px;padding:10px 8px}svg{width:100%;display:block}text{font-size:14px;fill:#234844}
+input{width:100%;accent-color:#13665d;cursor:pointer}label{display:block;font-weight:600;margin:8px 0}output{float:right}button,select{font:inherit;color:#0c6056;background:#eef6f1;border:1px solid #cadbd4;padding:4px 12px;border-radius:6px;cursor:pointer}
+button:hover{background:#d8ede4}.buttons,.title{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.title{justify-content:space-between}
+.num{padding:8px 0;font-weight:bold;font-size:17px}summary{color:#155e57;cursor:pointer;margin:12px 0 3px}
+table{border-collapse:collapse;width:100%;font-size:15px}td,th{text-align:right;padding:7px 9px;border-bottom:1px solid #dde3de}th{font-size:14px;color:#49605a}
+td:first-child,th:first-child{text-align:left}.main{background:#eef5f1}td:nth-child(3){color:#a54520}th{white-space:nowrap}.scroll{overflow:auto}#legs td:first-child{min-width:128px}
+.bar{background:linear-gradient(90deg,var(--c) var(--v),transparent var(--v))}#summary{margin:15px 0;background:#edf4f0;padding:12px 16px;border-radius:6px}
+footer{color:#47605c}li{margin-bottom:6px}
+@media(max-width:730px){.layout{grid-template-columns:1fr;gap:12px}main{margin-top:10px}header,section,footer{padding:18px 14px}td,th{padding:6px;font-size:13px}h2{font-size:19px}body{font-size:15px}}
+</style>
+<main>
+<header><small>PAINT TOOLBOX　/　人体参考</small><h1>肌肉缩短后，往哪里鼓？</h1>
+<p>把纤维收缩、各束发力和静态体积拆开看。同样的体积可以产生不同的轮廓。</p></header>
+<section><h2><em>01</em>等体积收缩实验</h2>
+<div class="layout">
+<div>
+<p>灰色虚线表示初始形状。先锁定缩短量，再拖动第二个滑杆，观察横截面如何变化。</p>
+<label for="shorten">沿纤维缩短 <output id="a"></output></label><input id="shorten" type="range" min="0" max="40" value="20">
+<label for="share">横向变形分给厚度的比例 <output id="b"></output></label><input id="share" type="range" min="0" max="100" value="50">
+<div class="buttons"><button data-share="0">只变宽</button><button data-share="50">均分</button><button data-share="100">只增厚</button></div>
+</div>
+<div class="diagram"><svg viewBox="0 0 450 210" role="img" aria-label="虚线是起始状态，实线是沿纤维收缩后的侧面与横截面">
+<g fill="none" stroke="#78918a" stroke-dasharray="5 4" stroke-width="1.5"><ellipse cx="126" cy="100" rx="108" ry="32"/><ellipse cx="338" cy="100" rx="59" ry="32"/></g>
+<g stroke-width="2"><ellipse id="long" cx="126" cy="100" fill="#167b7140" stroke="#167b71"/><ellipse id="cross" cx="338" cy="100" fill="#cc643735" stroke="#b95125"/></g>
+<path id="line" fill="none" stroke="#106257" stroke-width="2"/><path id="span" stroke="#a34723" fill="none" stroke-width="2"/>
+<g text-anchor="middle"><text x="126" y="22">沿纤维的侧面</text><text x="338" y="22">垂直纤维的截面</text>
+<text id="l" x="126" y="185"></text><text id="d" x="338" y="185"></text></g></svg>
+<div class="num" style="text-align:center" id="factor" aria-live="polite"></div></div></div>
+<small class="muted">这是单个材料单元的示意。均分沿用白模默认值。滑杆不会修改场景。真实外形还受骨面、肌腱和相邻肌肉限制。</small>
+<details><summary>模型和依据</summary><p>设长度比为 λ，分给厚度的对数应变比例为 β。厚度比为 λ<sup>−β</sup>，宽度比为 λ<sup>β−1</sup>，三者相乘为 1。这里采用自定义的简化分配公式。<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5990834/">三维肌肉形变研究</a>讨论了增厚与增宽的分配。肌腹端部的衰减、网格接触与皮肤传递仍需另行求解。</p></details>
+</section>
+<section><h2><em>02</em>同样抬到 65°–80°，发力会随方向改变</h2>
+<div class="layout"><div class="scroll">
+<table><thead><tr><th>右三角肌</th><th>向侧上举</th><th>向前上举</th><th>前举时降低</th></tr></thead><tbody id="signals"></tbody></table>
+<small class="muted">归一化表面肌电，按通道记录的参考最大值折算。各列为同组受试者的中位数。</small>
+</div><div>
+<p>同人比较时，中束和后束的前举读数都较低。前束有两人升高、两人降低。应优先比较同一肌束在不同方向上的变化。</p>
+<p>样本未分离负重。肌电无法直接换算成缩短率、厚度或力，尤其无法定出 150° 的后束轮廓。</p>
+</div></div>
+<details><summary>样本筛选和资料</summary><p>从 <a href="https://zenodo.org/records/15645794">Lavaill，昆士兰科技大学，2025</a> 的 13 人数据中，取前 5 个编号各 12 个可用配对试次。利用胸廓标记和肩肘关节中心估计角度，筛选抬臂段并按运动方向分组。先取每次试验的中位数，再在同一人内汇总，两个方向均有数据的共 4 人。<a href="https://www.nature.com/articles/s41598-021-92074-6">另一个 70 人超声研究</a>测得左中束在垂臂和平举时平均厚度为 14.6 和 20.6 毫米。</p></details>
+</section>
+<section><div class="title"><h2><em>03</em>先检查静态体积，再看动作</h2><label>白模体型　<select id="shape"></select></label></div>
+<p>选择体型，比较右侧 20 块肌肉。表中的研究均值已用于校准。体型没有和受试者一一配对，差异只供筛查。</p>
+<div id="summary"></div>
+<div class="scroll"><table id="legs"><thead><tr><th>分件</th><th>MRI 均值 ± 标准差</th><th>白模体积</th><th>相对均值</th></tr></thead><tbody id="volumes"></tbody></table></div>
+<p><small>单位为 cm³。研究数据来自 <a href="https://doi.org/10.1371/journal.pone.0223531.t003">Charles、Suntaxi 与 Anderst，2019，表 3</a>，10 位成年人。分件经翻译和对应，CC BY 4.0。<a href="muscle-architecture.csv" download>导出八种体型的比较表</a></small></p></section>
+<footer>本地研究工具 · 数值实验和美术校对参考。模型分件源自 BodyParts3D © The Database Center for Life Science，CC BY 4.0，经配准、简化与绑定。<a href="../docs/muscle-evidence.md">方法、资料与局限</a></footer>
+</main>
+<script>
+/*material*/
+const {values,names,emg}=/*data*/
+const by=id=>document.getElementById(id)
+const pct=x=>(100*x).toFixed(1)+'%'
+function show() {
+  const s=+by('shorten').value,b=+by('share').value
+  by('a').textContent=s+'%';by('b').textContent=b+'%'
+  const {length:l,width:w,depth:d}=muscleStretch(s/100,b/100)
+  for(const [id,r] of [['long',108*l],['cross',59*w]]) {
+    by(id).setAttribute('rx',r)
+    by(id).setAttribute('ry',32*d)
+  }
+  by('line').setAttribute('d','M'+(126-108*l)+' 100h'+216*l)
+  by('span').setAttribute('d','M'+(338-59*w)+' 100h'+118*w+'M338 '+(100-32*d)+'v'+64*d)
+  by('l').textContent='长度 '+pct(l)
+  by('d').textContent='宽 '+pct(w)+'  厚 '+pct(d)
+  by('factor').textContent='截面积 '+pct(w*d)+'　体积 '+pct(w*d*l)
+}
+by('shorten').oninput=by('share').oninput=show
+for(const button of document.querySelectorAll('[data-share]'))button.onclick=()=>{by('share').value=button.dataset.share;show()}
+show()
+function bar(v,c){
+  return '<td class="bar" style="--v:'+pct(Math.min(1,v/.3))+';--c:'+c+'">'+pct(v)+'</td>'
+}
+by('signals').innerHTML=['前束','中束','后束'].map((name,i)=>'<tr><td>'+name+'</td>'+bar(emg.lateral[i],'#d8ece4')+bar(emg.forward[i],'#ffe2ce')+'<td>'+emg.lower[i]+' / '+emg.n+'</td></tr>').join('')
+names.forEach((name,i)=>by('shape').add(new Option(name,i)))
+function compare(){
+  const col=3+Number(by('shape').value)
+  const quads=['股直肌','股外侧肌','股内侧肌','股中间肌'].map(n=>values.find(r=>r[0]===n))
+  const fraction=i=>pct(quads[0][i]/quads.reduce((tot,r)=>tot+r[i],0))
+  by('summary').innerHTML='股直肌占股四头肌的比例　<strong>'+names[col-3]+' '+fraction(col)+'</strong>　研究组均值之比 '+fraction(1)
+  by('volumes').innerHTML=values.map(r=>'<tr class="'+(quads.includes(r)?'main':'')+'"><td>'+r[0]+'</td><td>'+r[1]+' ± '+r[2]+'</td><td>'+r[col].toFixed(1)+'</td><td>'+pct(r[col]/r[1])+'</td></tr>').join('')
+}
+by('shape').onchange=compare
+compare()
+</script></html>

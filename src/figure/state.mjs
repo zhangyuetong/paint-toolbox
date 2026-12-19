@@ -1,14 +1,15 @@
 import {chains, joints, rangeFor, restPose} from './joints.mjs'
 import {newShape, shapeRanges} from './shape.mjs'
 import {finishes, layers, newLook} from './renderer.mjs'
-import {newCamera} from './camera.mjs'
+import {focalRange,newCamera} from './camera.mjs'
 import {studies} from './poses.mjs'
+import {sections} from './atlas-guide.mjs'
 
 const storageKey = 'paint-toolbox.figure.v1'
 const poseKey = 'paint-toolbox.poses.v1'
 export const maxFileSize = 128 * 1024
 export const cameraRanges = {
-  azimuth:[-180,180], elevation:[-89.9,89.9], roll:[-180,180], focal:[18,180], span:[.06,35]
+  azimuth:[-180,180], elevation:[-89.9,89.9], roll:[-180,180], focal:focalRange, span:[.06,35]
 }
 export const lightRanges = {
   azimuth:[-180,180], elevation:[-85,90], key:[0,550], fill:[0,300], rim:[0,400],
@@ -19,7 +20,7 @@ export function newState() {
   return {
     version:1, shape:newShape(), pose:studies[0].make(), camera:newCamera(), look:newLook(),
     settings:{limits:true, shoulders:true, flex:85, ground:true, mirror:false,
-      balance:false, handles:true, bones:false, ruler:false}
+      balance:false, handles:true, bones:false, ruler:false, coupling:false}
   }
 }
 
@@ -48,7 +49,7 @@ function group(data,defaults,ranges) {
   return out
 }
 
-export function validatePose(data,limited) {
+function validatePose(data,limited) {
   const pose=restPose()
   pose.root=vector(data?.root,3,-30,30,'骨盆位置')
   for (const [name,{axes,title}] of Object.entries(joints)) {
@@ -72,8 +73,10 @@ export function validatePose(data,limited) {
 export function validate(data) {
   check(data?.version===1,'文件版本')
   const state=newState()
-  state.settings=group(data.settings,state.settings,{flex:[0,100]})
-  state.shape=group(data.shape,state.shape,shapeRanges)
+  state.settings=group({coupling:false,...data.settings},state.settings,{flex:[0,100]})
+  if (import.meta.surfaceOnly) state.settings.coupling=false
+  // Earlier v1 scenes used the unmodified waist and hip sections.
+  state.shape=group({waistForm:0,hipForm:0,waistBreadth:0,...data.shape},state.shape,shapeRanges)
   state.pose=validatePose(data.pose,state.settings.limits)
   state.camera=group(data.camera,state.camera,cameraRanges)
   state.camera.target=vector(data.camera.target,3,-100,100,'相机位置')
@@ -91,6 +94,9 @@ export function validate(data) {
   const solo=data.look.solo??''
   check(typeof solo==='string' && /^[\u4e00-\u9fff]{0,24}$/.test(solo),'单独显示')
   state.look.solo=state.look.layer==='body'?'':solo
+  const section=data.look.section??'all'
+  check(typeof section==='string' && Object.hasOwn(sections,section),'解剖层次')
+  state.look.section=import.meta.surfaceOnly?'all':section
   return state
 }
 

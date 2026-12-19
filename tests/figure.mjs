@@ -5,13 +5,14 @@ import '../assets/figure/anatomy.js'
 import {Atlas} from '../src/figure/atlas.mjs'
 import {CameraRig} from '../src/figure/camera.mjs'
 import {HandContacts} from '../src/figure/contact.mjs'
-import {bodyObject, sceneFile} from '../src/figure/export.mjs'
+import {modelFile, sceneFile} from '../src/figure/export.mjs'
 import {chains, joints, mirrorPose, rangeFor, setHand} from '../src/figure/joints.mjs'
-import {settle} from '../src/figure/mechanics.mjs'
+import {contract,settle} from '../src/figure/mechanics.mjs'
+import {muscleStretch} from '../src/figure/muscle-unit.mjs'
 import {FigureModel} from '../src/figure/model.mjs'
 import {unpack} from '../src/figure/pack.mjs'
 import {studies, plantFeet} from '../src/figure/poses.mjs'
-import {blendWeights, bodyPresets, morph, newShape, shapeRanges} from '../src/figure/shape.mjs'
+import {blendWeights, bodyPresets, morph, newShape, shapeRanges, surveyPresets} from '../src/figure/shape.mjs'
 import {palette, skin} from '../src/figure/skinning.mjs'
 import {History, newState, validate} from '../src/figure/state.mjs'
 
@@ -19,6 +20,7 @@ const data = await unpack(globalThis.paintFigure_body)
 const model = new FigureModel(data)
 const contacts = new HandContacts(data)
 const atlas = new Atlas(await unpack(globalThis.paintFigure_anatomy))
+assert.equal(atlas.muscles.tissue.raw,undefined)
 const state = newState()
 const near = (x, y, eps=1e-6) => assert(Math.abs(x-y)<eps, x+' vs '+y)
 const point = (v,i) => new Vector3().fromArray(v,3*i)
@@ -73,7 +75,8 @@ for (let i=0;i<data.count;i++) {
 assert(delta>.01)
 console.log('Body topology, weights, bilateral controls and',Object.keys(shapeRanges).length,'shape inputs OK')
 
-for (const name of Object.keys(bodyPresets)) {
+const physiques=Object.keys({...bodyPresets,...surveyPresets})
+for (const name of physiques) {
   state.shape=newShape(name)
   const v=morph(data,state.shape).positions.filter((_,i)=>i%3===1)
   near(Math.max(...v)-Math.min(...v),state.shape.height/100)
@@ -110,7 +113,7 @@ for (const name of Object.keys(bodyPresets)) {
     roundtrip()
   }
 }
-console.log(Object.keys(bodyPresets).length*studies.length,'preset combinations, FK lengths, pin stability and mirroring OK')
+console.log(physiques.length*studies.length,'preset combinations, FK lengths and mirroring OK. Four-pin stability checked on balanced body.')
 
 state.shape=newShape()
 // Compare the same skinned mesh before and after the stretch constraints.
@@ -170,15 +173,15 @@ const target=feet.foot_r.clone().lerp(feet.foot_l,.85)
 settle(model,state,.85)
 assert(model.balance.inside)
 near(model.balance.reactions.l.share,.85,.01)
-assert(model.active.l.quadriceps>model.active.r.quadriceps+.05)
-assert(model.active.l.calves>model.active.r.calves+.35)
+assert(model.units.l.FJ1441M.activation>model.units.r.FJ1441M.activation+.05)
+assert(model.units.l.FJ1397M.activation>model.units.r.FJ1397M.activation+.35)
 assert(model.balance.center.clone().setY(0).distanceTo(target)<.003)
 for (const [i,name] of ['foot_l','foot_r'].entries()) near(anchors[i].distanceTo(l[name].pos),0,.0003)
 assert.deepEqual(state.pose.pins,{})
 study(1)
 settle(model,state,.15)
 near(model.balance.reactions.r.share,.85,.01)
-assert(model.active.r.calves>model.active.l.calves+.35)
+assert(model.units.r.FJ1397M.activation>model.units.l.FJ1397M.activation+.35)
 study(5)
 assert.deepEqual(Object.keys(model.balance.reactions),['r'])
 near(model.balance.reactions.r.share,1)
@@ -194,11 +197,11 @@ settle(model,state)
 assert.deepEqual(state.pose,lying)
 
 study(1)
-const relaxed=model.active.l.biceps
+const relaxed=model.units.l.FJ1478M.activation
 state.pose.angles.lowerarm_l=[95,0]
 setHand(state.pose,'l','握拳')
 model.update(state)
-assert(model.active.l.biceps>relaxed+.4)
+assert(model.units.l.FJ1478M.activation>relaxed+.4)
 const flexed=model.posed.slice(),elbow=l.lowerarm_l.pos.clone()
 state.settings.flex=0
 model.update(state)
@@ -219,6 +222,27 @@ const src=Float32Array.from([.4,.72,.13]), dst=new Float32Array(3)
 skin(src,dst,palette(rig.bones),[l.lowerarm_l.index],[255],1)
 near(point(src,0).applyQuaternion(l.lowerarm_l.q).add(l.lowerarm_l.shift).distanceTo(point(dst,0)),0)
 state.settings.flex=85
+for (const shortening of [0,.1,.25,.45]) {
+  for (const share of [0,.15,.5,.85,1]) {
+    const {length,width,depth}=muscleStretch(shortening,share)
+    assert(Math.abs(length*width*depth-1)<1e-12)
+    assert.equal(width===depth,shortening===0 || share===.5)
+    if (share===0) assert.equal(depth,1)
+    if (share===1) assert(Math.abs(width-1)<1e-12)
+    if (share===.5) assert.equal(depth,1/Math.sqrt(1-shortening))
+  }
+}
+assert.throws(()=>muscleStretch(1),RangeError)
+assert.throws(()=>muscleStretch(.1,1.01),RangeError)
+// Each envelope uses the mean transverse stretch of the bundles it covers.
+const cap=model.fields.find(f=>f.muscle==='deltoid' && f.side==='l')
+const unit=(width,depth)=>({stretch:{width,depth}})
+const shoulder={l:{FJ1467M:unit(1,1.25),FJ1468M:unit(1.125,1.125),FJ1513M:unit(1.25,1)}}
+const average=model.base.slice(),actual=model.base.slice()
+contract(model.base,actual,[cap],shoulder)
+contract(model.base,average,[{...cap,drivers:['mean']}],{l:{mean:unit(1.125,1.125)}})
+assert.deepEqual(actual,average)
+assert.notDeepEqual(actual,model.base)
 console.log('IK limits, foot contacts, static weight shifts, contraction and distributed twist OK')
 
 for (const [index,body] of [[1,'均衡'],[8,'健美'],[10,'丰润'],[16,'修长']]) {
@@ -244,9 +268,21 @@ for (const [index,body] of [[1,'均衡'],[8,'健美'],[10,'丰润'],[16,'修长'
 }
 assert.match(atlas.credit,/BodyParts3D, © The Database Center for Life Science/)
 assert.match(atlas.credit,/creativecommons\.org\/licenses\/by\/4\.0/)
+// Layer changes reuse the solved positions. Selection tints only the live
+// preview, never the colours read by the model exporter.
+const muscle=atlas.muscles
+const {position,color}=muscle.mesh.geometry.attributes
+const version=position.version
+atlas.selection=atlas.find('左肱二头肌')
 state.look.layer='overlay'
+atlas.update(model,state)
 atlas.show(state)
 assert(atlas.depth.visible && atlas.muscles.mesh.material.transparent)
+assert.equal(position.version,version)
+assert.notDeepEqual(color.array,muscle.colors)
+atlas.selection=null
+atlas.show(state)
+assert.deepEqual(color.array,muscle.colors)
 state.look.layer='bone'
 atlas.show(state)
 assert(!atlas.muscles.mesh.visible && !atlas.depth.visible)
@@ -271,7 +307,7 @@ console.log('BodyParts3D binding, picking, overlay and fitted perspective/orthog
 
 const file=await sceneFile(state).text()
 assert.deepEqual(validate(JSON.parse(file)),JSON.parse(file))
-const obj=await bodyObject(model.geometry).text()
+const obj=await modelFile({model},newState(),'obj').text()
 assert(!/NaN|Infinity|undefined|BodyParts3D/.test(obj))
 assert.equal(obj.match(/^v /gm).length,model.geometry.attributes.position.count)
 assert.equal(obj.match(/^vn /gm).length,model.geometry.attributes.normal.count)
